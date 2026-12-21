@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { papers } from "../src/papers.js";
+import {
+	search,
+	citation,
+	toggleSaved,
+	importPaper,
+	readWorkspace,
+	initialWorkspace,
+	toggleMember,
+} from "../src/workspace.js";
+import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
+
+const entry = {
+	DOI: "10.1234/Example.1",
+	title: ["Research tools"],
+	author: [{ given: "Ann", family: "Lee" }],
+	published: { "date-parts": [[2023]] },
+	"container-title": ["Tools"],
+	"is-referenced-by-count": 0,
+};
+
+test("search joins fields, ranks title matches and includes every type", () => {
+	assert.equal(search(papers, "  LEWIS   2020  ")[0].id, "rag");
+	assert.equal(search(papers, "RAGAs", "Framework")[0].id, "ragas");
+	assert.equal(search(papers, "RAG", "Benchmark").length, 0);
+	assert.equal(search(papers, "impossible phrase").length, 0);
+	assert.deepEqual(
+		search(papers, " ").map((p) => p.id),
+		papers.map((p) => p.id),
+	);
+	assert.equal(
+		search(
+			[{ title: "Else", abstract: "tools" }, { title: "Tools" }],
+			"tools",
+		)[0].title,
+		"Tools",
+	);
+});
+test("seed papers have distinct research questions and links", () => {
+	assert.equal(papers.length, 6);
+	assert.equal(new Set(papers.map((p) => p.question)).size, 6);
+	for (const p of papers) assert.match(p.source, /^https:\/\//);
+	assert.match(
+		citation(papers.find((p) => p.id === "rag")),
+		/Patrick Lewis.*2020.*Retrieval-Augmented.*NeurIPS.*https:/,
+	);
+});
+test("removing a bookmark detaches collection memberships but keeps its note", () => {
+	let ws = initialWorkspace();
+	ws.notes.aios = "remember";
+	ws = toggleSaved(ws, "aios");
+	ws = toggleMember(ws, ws.collections[0].name, "aios");
+	assert.ok(ws.collections[0].ids.includes("aios"));
+	ws = toggleSaved(ws, "aios");
+	assert.ok(!ws.saved.includes("aios"));
+	assert.ok(!ws.collections[0].ids.includes("aios"));
+	assert.equal(ws.notes.aios, "remember");
+	assert.deepEqual(readWorkspace(JSON.stringify(ws)), ws);
+});
+test("storage rejects malformed records and unsuitable imported links", () => {
+	assert.throws(() => readWorkspace("{"));
+	assert.throws(() => readWorkspace('{"notes":{}}'));
+	const ws = initialWorkspace();
+	for (const patch of [
+		{ saved: ["missing"] },
+		{ notes: { aios: 23 } },
+		{ imports: [{ source: "javascript:alert(1)" }] },
+		{ collections: [null] },
+	]) {
+		assert.throws(() => readWorkspace(JSON.stringify({ ...ws, ...patch })));
+	}
+});
+test("normalize DOI URLs, reject unrelated URLs and invalid identifiers", () => {
+	for (const id of [
+		" https://doi.org/10.1234/Example.1 ",
+		"doi:10.1234/example.1",
+		"10.1234/EXAMPLE.1",
+	])
+		assert.equal(doiFrom(id), "10.1234/example.1");
+	for (const id of [
+		"https://example.org/10.1234/x",
+		"10.1234/",
+		"10.1234/a b",
+		"",
+		"10.1234/../x",
+	])
+		assert.equal(doiFrom(id), null);
+});
+test("import normalizes metadata, preserves zero counts and deduplicates by DOI", () => {
+	const p = fromCrossref(entry);
+	assert.equal(p.source, "https://doi.org/10.1234/example.1");
+	assert.equal(p.citations, 0);
+	assert.match(citation(p), /Ann Lee.*2023.*Research tools.*Tools/);
+	let ws = importPaper(initialWorkspace(), p);
+	ws = toggleSaved(ws, p.id);
+	ws = importPaper(ws, p);
+	assert.equal(ws.imports.length, 1);
+	assert.equal(ws.saved.filter((id) => id === p.id).length, 1);
+	assert.deepEqual(readWorkspace(JSON.stringify(ws)), ws);
+	assert.throws(() =>
+		readWorkspace(
+			JSON.stringify({
+				...ws,
+				imports: [{ ...p, source: "javascript:alert(1)" }],
+			}),
+		),
+	);
+	assert.equal(fromCrossref({ DOI: "10.1234/a" }), null);
+	assert.equal(fromCrossref({ ...entry, DOI: "javascript:alert(1)" }), null);
+	assert.equal(
+		fromCrossref({ ...entry, abstract: "<jats:p>Details</jats:p>" }).abstract,
+		"Details",
+	);
+});
+test("the same published DOI reuses the curated record", () => {
+	const ws = importPaper(
+		initialWorkspace(),
+		fromCrossref({ ...entry, DOI: "10.18653/v1/2024.eacl-demo.16" }),
+	);
+	assert.equal(ws.imports.length, 0);
+	assert.ok(ws.saved.includes("ragas"));
+});
+test("Crossref handles missing records, rate limits and malformed data", async (t) => {
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(null, { status: 404 }),
+	);
+	await assert.rejects(lookup(entry.DOI), /not found/i);
+	mock.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+	await assert.rejects(lookup("tools"), /busy|limit/i);
+	mock.mock.mockImplementation(async () => Response.json({ message: {} }));
+	await assert.rejects(lookup("tools"), /invalid|unexpected/i);
+	mock.mock.mockImplementation(async () =>
+		Response.json({ message: { items: [null, entry, entry] } }),
+	);
+	const result = await lookup("tools");
+	assert.equal(result.length, 1);
+	assert.equal(result[0].title, "Research tools");
+});

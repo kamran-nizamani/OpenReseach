@@ -1,0 +1,163 @@
+import { doiFrom } from "./crossref.js";
+import { papers } from "./papers.js";
+
+export const storageKey = "openresearch.workspace.v1";
+export function initialWorkspace() {
+	return {
+		saved: ["lsfs", "arena"],
+		imports: [],
+		notes: {},
+		lastRead: "aios",
+		collections: [
+			{ name: "AI Operating Systems", ids: ["lsfs"] },
+			{ name: "RAG & Agents", ids: ["arena"] },
+			{ name: "FYP — VICE OS", ids: [] },
+		],
+	};
+}
+
+function validImport(p) {
+	return (
+		p &&
+		typeof p.id === "string" &&
+		doiFrom(p.id) === p.id &&
+		p.doi === p.id &&
+		p.source === "https://doi.org/" + p.id &&
+		p.type === "Imported" &&
+		Array.isArray(p.tags) &&
+		p.tags.length === 0 &&
+		[p.title, p.authors, p.abstract, p.venue].every(
+			(x) => typeof x === "string" && x.length <= 8000,
+		) &&
+		p.title.trim() &&
+		(p.year === null || Number.isInteger(p.year)) &&
+		(p.citations === null ||
+			(Number.isSafeInteger(p.citations) && p.citations >= 0))
+	);
+}
+function validIds(ids, known) {
+	return (
+		Array.isArray(ids) &&
+		new Set(ids).size === ids.length &&
+		ids.every((id) => known.has(id))
+	);
+}
+export function readWorkspace(raw) {
+	if (raw === null) return initialWorkspace();
+	const data = JSON.parse(raw);
+	if (!Array.isArray(data?.imports) || !data.imports.every(validImport))
+		throw new Error("Invalid imports");
+	const all = [...papers, ...data.imports];
+	const known = new Set(all.map((p) => p.id));
+	const validNotes =
+		data.notes &&
+		typeof data.notes === "object" &&
+		!Array.isArray(data.notes) &&
+		Object.entries(data.notes).every(
+			([id, note]) => known.has(id) && typeof note === "string",
+		);
+	if (
+		known.size !== all.length ||
+		!known.has(data.lastRead) ||
+		!validIds(data.saved, known) ||
+		!validNotes
+	)
+		throw new Error("Invalid library");
+	const saved = new Set(data.saved);
+	if (
+		!Array.isArray(data.collections) ||
+		!data.collections.every(
+			(c) =>
+				typeof c?.name === "string" &&
+				c.name.trim() &&
+				c.name.length <= 60 &&
+				validIds(c.ids, saved),
+		) ||
+		new Set(data.collections.map((c) => c.name.toLowerCase())).size !==
+			data.collections.length
+	)
+		throw new Error("Invalid collections");
+	return data;
+}
+
+function toggle(ids, id) {
+	return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+}
+export function toggleSaved(ws, id) {
+	return {
+		...ws,
+		saved: toggle(ws.saved, id),
+		collections: ws.collections.map((c) => ({
+			...c,
+			ids: c.ids.filter((x) => x !== id),
+		})),
+	};
+}
+export function toggleMember(ws, name, id) {
+	return {
+		...ws,
+		collections: ws.collections.map((c) =>
+			c.name === name ? { ...c, ids: toggle(c.ids, id) } : c,
+		),
+	};
+}
+export function importPaper(ws, p) {
+	const imports =
+		papers.some((item) => item.id === p.id) ||
+		ws.imports.some((item) => item.id === p.id)
+			? ws.imports
+			: [p, ...ws.imports];
+	return {
+		...ws,
+		imports,
+		saved: ws.saved.includes(p.id) ? ws.saved : [...ws.saved, p.id],
+		lastRead: p.id,
+	};
+}
+export function citation(p) {
+	return [
+		p.authors + " (" + (p.year ?? "n.d.") + ").",
+		p.title + ".",
+		p.venue ? p.venue + "." : "",
+		p.source,
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+export function search(catalog, query, type = "All", order = "Relevance") {
+	const terms = [
+		...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean)),
+	];
+	const result = [];
+	for (const paper of catalog) {
+		if (type !== "All" && type !== paper.type) continue;
+		const primary = [paper.title, paper.authors, paper.tags?.join(" ")]
+			.join(" ")
+			.toLowerCase();
+		const rest = [
+			paper.venue,
+			paper.year,
+			paper.abstract,
+			paper.doi,
+			paper.type,
+			paper.question,
+		]
+			.join(" ")
+			.toLowerCase();
+		const weights = terms.map((term) =>
+			primary.includes(term) ? 2 : rest.includes(term) ? 1 : 0,
+		);
+		if (weights.includes(0)) continue;
+		const score = terms.length
+			? Math.round(
+					(100 * weights.reduce((a, b) => a + b, 0)) / (2 * terms.length),
+				)
+			: null;
+		result.push({ ...paper, score });
+	}
+	return result.sort((a, b) =>
+		order === "Newest"
+			? (b.year ?? 0) - (a.year ?? 0)
+			: (b.score ?? 0) - (a.score ?? 0),
+	);
+}
