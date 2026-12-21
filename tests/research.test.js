@@ -140,3 +140,32 @@ test("Crossref handles missing records, rate limits and malformed data", async (
 	assert.equal(result.length, 1);
 	assert.equal(result[0].title, "Research tools");
 });
+
+test("Crossref caps payloads and refuses a mismatched DOI or invalid JSON", async (t) => {
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response("x".repeat(2097153)),
+	);
+	await assert.rejects(lookup("research"), /too large/i);
+	mock.mock.mockImplementation(async () => Response.json({ message: entry }));
+	await assert.rejects(lookup("10.1234/different"), /invalid paper/i);
+	mock.mock.mockImplementation(async () => new Response("not json"));
+	await assert.rejects(lookup("research"), /invalid response/i);
+});
+test("cancelling an import cancels the provider request", async (t) => {
+	const controller = new AbortController();
+	t.mock.method(
+		globalThis,
+		"fetch",
+		(_url, options) =>
+			new Promise((_, reject) =>
+				options.signal.addEventListener("abort", () =>
+					reject(options.signal.reason),
+				),
+			),
+	);
+	const request = lookup("research", controller.signal);
+	controller.abort();
+	await assert.rejects(request, { name: "AbortError" });
+});

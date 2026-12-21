@@ -8,8 +8,8 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"lint": "biome lint src tests vite.config.js playwright.config.js",
-		"format:check": "biome format src tests vite.config.js playwright.config.js package.json index.html",
-		"typecheck": "tsc --allowJs --checkJs --noEmit --jsx react-jsx --module preserve --target es2023 --types vite/client,node --skipLibCheck src/main.jsx vite.config.js playwright.config.js",
+		"format:check": "biome format --html-formatter-enabled=true src tests vite.config.js playwright.config.js package.json index.html",
+		"typecheck": "tsc --allowJs --checkJs --noEmit --jsx react-jsx --module preserve --target es2023 --types vite/client,node --strict src/main.jsx vite.config.js playwright.config.js",
 		"test": "node --test tests/research.test.js",
 		"test:e2e": "playwright test",
 		"check": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run build"

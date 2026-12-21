@@ -1,0 +1,256 @@
+import { test, expect } from "@playwright/test";
+
+const first = "AIOS: LLM Agent Operating System";
+const second = /^From Commands to Prompts/;
+const button = (page, name) =>
+	page.getByRole("button", { name, exact: typeof name === "string" });
+const nav = (page, name) =>
+	page.getByRole("navigation").getByRole("button", { name });
+const notes = (page) => page.getByRole("textbox", { name: "Research notes" });
+
+test.beforeEach(async ({ page }) => {
+	await page.goto("./");
+	await expect(
+		page.getByRole("heading", { name: "Recommended research" }),
+	).toBeVisible();
+});
+
+test("discover focuses search, searches across fields and filters framework papers", async ({
+	page,
+}) => {
+	await button(page, "Start exploring").click();
+	const search = page.getByRole("textbox", { name: "Search papers" });
+	await expect(search).toBeFocused();
+	await search.fill("Lewis 2020");
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await expect(page.getByRole("article")).toContainText(
+		"Retrieval-Augmented Generation",
+	);
+	await button(page, "Framework").click();
+	await expect(page.getByText("No papers found")).toBeVisible();
+	await button(page, "Clear search").click();
+	await expect(page.getByRole("article")).toContainText("RAGAS");
+	await button(page, "All").click();
+	await button(page, "List view").click();
+	await button(page, "Sort options").click();
+	await page.getByRole("combobox").selectOption("Newest");
+	await expect(page.getByRole("article").last()).toContainText("2020");
+	await button(page, first).focus();
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("heading", { name: first })).toBeVisible();
+});
+
+test("notes stay with each paper and survive reloading and removing a bookmark", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Note for AIOS");
+	await button(page, "Save").click();
+	await button(page, "Research library").click();
+	await button(page, second).click();
+	await expect(notes(page)).toHaveValue("");
+	await notes(page).fill("Note for file systems");
+	await page.reload();
+	await nav(page, "Reader").click();
+	await expect(notes(page)).toHaveValue("Note for file systems");
+	await button(page, "Research library").click();
+	await button(page, /^Remove bookmark AIOS/).click();
+	await nav(page, "Discover").click();
+	await button(page, first).click();
+	await expect(notes(page)).toHaveValue("Note for AIOS");
+	await expect(button(page, "Save")).toBeVisible();
+});
+
+test("collections validate names, persist and detach without deleting papers", async ({
+	page,
+}) => {
+	await nav(page, "Library").click();
+	await button(page, "Add collection").click();
+	const name = page.getByRole("textbox", { name: "Collection name" });
+	await name.fill("  rag & AGENTS ");
+	await button(page, "Create collection").click();
+	await expect(page.getByRole("alert")).toContainText("already exists");
+	await name.fill("Thesis");
+	await button(page, "Create collection").click();
+	await button(page, /^Organize From Commands/).click();
+	await page.getByRole("checkbox", { name: "Thesis" }).check();
+	await page.reload();
+	await button(page, "Thesis").click();
+	await expect(button(page, second)).toBeVisible();
+	await expect(button(page, /^Windows Agent Arena/)).toHaveCount(0);
+	page.once("dialog", (dialog) => dialog.accept());
+	await button(page, "Delete collection").click();
+	await expect(button(page, "Thesis")).toHaveCount(0);
+	await expect(button(page, second)).toBeVisible();
+});
+
+test("compare keeps three columns aligned and allows removing a selection", async ({
+	page,
+}) => {
+	const compare = page
+		.getByRole("article")
+		.getByRole("button", { name: /^Compare / });
+	for (let i = 0; i < 4; i++) await compare.nth(i).click();
+	await expect(page.getByRole("status")).toContainText("up to 3");
+	await nav(page, "Compare").click();
+	const headers = page.locator("thead th");
+	await expect(headers).toHaveCount(4);
+	const tops = await headers.evaluateAll((items) =>
+		items.map((item) => item.getBoundingClientRect().top),
+	);
+	expect(new Set(tops).size).toBe(1);
+	await expect(page.getByRole("row", { name: /Approach/ })).toContainText(
+		"kernel",
+	);
+	await button(page, /^Remove AIOS/).click();
+	await expect(headers).toHaveCount(3);
+	await button(page, second).click();
+	await expect(page.getByRole("heading", { name: second })).toBeVisible();
+});
+
+test("search shortcut, Escape, reading guide and related papers", async ({
+	page,
+}) => {
+	await button(page, "How it works").click();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await page.keyboard.press("Control+k");
+	const input = page.getByRole("searchbox");
+	await input.fill("Toolformer");
+	await input.press("Enter");
+	await expect(page.getByRole("heading", { name: /Toolformer/ })).toBeVisible();
+	await button(page, "Open Copilot").click();
+	await expect(page.getByRole("dialog")).toContainText("unfamiliar APIs");
+	await button(page, "Open in Reader").click();
+	await button(page, first).click();
+	await expect(page.getByRole("heading", { name: first })).toBeVisible();
+	await button(page, "Search workspace").click();
+	await button(page, "Continue reading").click();
+	await expect(page.getByRole("heading", { name: first })).toBeVisible();
+});
+
+test("Cite and Share write actual source text and handle denied access", async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await button(page, first).click();
+	await notes(page).fill("Do not share");
+	await button(page, "Cite").click();
+	const read = () => page.evaluate(() => navigator.clipboard.readText());
+	await expect.poll(read).toContain("Kai Mei et al. (2025). AIOS:");
+	await button(page, "Share source").click();
+	await expect.poll(read).toBe("https://arxiv.org/abs/2403.16971");
+	await page.evaluate(() => {
+		Object.defineProperty(navigator, "clipboard", { value: undefined });
+	});
+	await button(page, "Cite").click();
+	await expect(page.getByRole("status")).toHaveCount(0);
+	await expect(page.getByLabel(/Clipboard unavailable/)).toHaveValue(
+		/Kai Mei.*COLM/,
+	);
+});
+
+test("Crossref import survives reload and handles failures and missing abstracts", async ({
+	page,
+}) => {
+	let calls = 0;
+	await page.route("https://api.crossref.org/**", (route) => {
+		calls++;
+		if (calls === 1) return route.fulfill({ status: 429 });
+		return route.fulfill({
+			json: {
+				message: {
+					DOI: "10.1234/TEST",
+					title: ["Imported paper"],
+					author: [{ name: "Author A" }],
+				},
+			},
+		});
+	});
+	await button(page, "Import").click();
+	const query = page.getByLabel("Title, author or DOI");
+	await query.fill("https://example.org/");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText("doi.org");
+	expect(calls).toBe(0);
+	await query.fill("10.1234/test");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText("busy");
+	await button(page, "Search Crossref").click();
+	await button(page, /^Imported paper/).click();
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://doi.org/10.1234/test",
+	);
+	await expect(page.getByText(/no abstract/i)).toBeVisible();
+	await page.reload();
+	await button(page, "Imported").click();
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await nav(page, "Library").click();
+	await expect(button(page, /^Imported paper/)).toBeVisible();
+});
+
+test("damaged storage is preserved and never reported as saved", async ({
+	page,
+}) => {
+	await page.evaluate(() =>
+		localStorage.setItem("openresearch.workspace.v1", "{bad"),
+	);
+	await page.reload();
+	await button(page, first).click();
+	await notes(page).fill("temporary draft");
+	await expect(page.getByRole("alert")).toContainText("only last in this tab");
+	await expect(page.getByText("Unsaved", { exact: true })).toBeVisible();
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe("{bad");
+});
+
+test("storage write failures and competing tabs do not silently lose notes", async ({
+	page,
+	context,
+}) => {
+	await button(page, first).click();
+	const other = await context.newPage();
+	await other.goto("./");
+	await button(other, first).click();
+	await notes(page).fill("first writer");
+	await notes(other).fill("second writer");
+	await expect(other.getByRole("alert")).toContainText("another tab");
+	await page.reload();
+	await nav(page, "Reader").click();
+	await expect(notes(page)).toHaveValue("first writer");
+	await page.evaluate(() => {
+		Storage.prototype.setItem = () => {
+			throw new DOMException("Quota exceeded");
+		};
+	});
+	await notes(page).fill("draft");
+	await expect(page.getByRole("alert")).toContainText("Could not save");
+	await expect(notes(page)).toHaveValue("draft");
+});
+
+test("mobile navigation, search and reading fit a narrow screen", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 360, height: 740 });
+	const fits = async () =>
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+		).toBeLessThanOrEqual(360);
+	await fits();
+	await button(page, "Open navigation").click();
+	await nav(page, "Library").click();
+	await fits();
+	await button(page, second).click();
+	await expect(notes(page)).toBeVisible();
+	await fits();
+	await button(page, "Open navigation").click();
+	await nav(page, "Discover").click();
+	await page.getByRole("textbox", { name: "Search papers" }).fill("RAG");
+	await button(page, "Clear search").click();
+	await expect(page.getByRole("article")).toHaveCount(6);
+});

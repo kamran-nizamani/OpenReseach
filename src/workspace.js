@@ -1,7 +1,9 @@
+/** @import {Paper,Workspace} from "./types" */
 import { doiFrom } from "./crossref.js";
 import { papers } from "./papers.js";
 
 export const storageKey = "openresearch.workspace.v1";
+/** @returns {Workspace} */
 export function initialWorkspace() {
 	return {
 		saved: ["lsfs", "arena"],
@@ -16,14 +18,18 @@ export function initialWorkspace() {
 	};
 }
 
+/** @param {Paper} p */
 function validImport(p) {
 	return (
 		p &&
 		typeof p.id === "string" &&
 		doiFrom(p.id) === p.id &&
 		p.doi === p.id &&
-		p.source === "https://doi.org/" + p.id &&
+		p.source === `https://doi.org/${p.id}` &&
 		p.type === "Imported" &&
+		[p.problem, p.question, p.approach, p.finding].every(
+			(x) => x === undefined,
+		) &&
 		Array.isArray(p.tags) &&
 		p.tags.length === 0 &&
 		[p.title, p.authors, p.abstract, p.venue].every(
@@ -32,9 +38,12 @@ function validImport(p) {
 		p.title.trim() &&
 		(p.year === null || Number.isInteger(p.year)) &&
 		(p.citations === null ||
-			(Number.isSafeInteger(p.citations) && p.citations >= 0))
+			(typeof p.citations === "number" &&
+				Number.isSafeInteger(p.citations) &&
+				p.citations >= 0))
 	);
 }
+/** @param {string[]} ids @param {Set<string>} known */
 function validIds(ids, known) {
 	return (
 		Array.isArray(ids) &&
@@ -42,8 +51,10 @@ function validIds(ids, known) {
 		ids.every((id) => known.has(id))
 	);
 }
+/** @param {string|null} raw @returns {Workspace} */
 export function readWorkspace(raw) {
 	if (raw === null) return initialWorkspace();
+	/** @type {Workspace} */
 	const data = JSON.parse(raw);
 	if (!Array.isArray(data?.imports) || !data.imports.every(validImport))
 		throw new Error("Invalid imports");
@@ -80,9 +91,11 @@ export function readWorkspace(raw) {
 	return data;
 }
 
+/** @param {string[]} ids @param {string} id */
 function toggle(ids, id) {
 	return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
 }
+/** @param {Workspace} ws @param {string} id */
 export function toggleSaved(ws, id) {
 	return {
 		...ws,
@@ -93,6 +106,7 @@ export function toggleSaved(ws, id) {
 		})),
 	};
 }
+/** @param {Workspace} ws @param {string} name @param {string} id */
 export function toggleMember(ws, name, id) {
 	return {
 		...ws,
@@ -101,6 +115,7 @@ export function toggleMember(ws, name, id) {
 		),
 	};
 }
+/** @param {Workspace} ws @param {Paper} p */
 export function importPaper(ws, p) {
 	const imports =
 		papers.some((item) => item.id === p.id) ||
@@ -114,16 +129,18 @@ export function importPaper(ws, p) {
 		lastRead: p.id,
 	};
 }
+/** @param {Paper} p */
 export function citation(p) {
 	return [
-		p.authors + " (" + (p.year ?? "n.d.") + ").",
-		p.title + ".",
-		p.venue ? p.venue + "." : "",
+		`${p.authors} (${p.year ?? "n.d."}).`,
+		`${p.title}.`,
+		p.venue ? `${p.venue}.` : "",
 		p.source,
 	]
 		.filter(Boolean)
 		.join(" ");
 }
+/** @param {Paper[]} catalog @param {string} query */
 export function search(catalog, query, type = "All", order = "Relevance") {
 	const terms = [
 		...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean)),
@@ -144,6 +161,7 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 		]
 			.join(" ")
 			.toLowerCase();
+		/** @type {number[]} */
 		const weights = terms.map((term) =>
 			primary.includes(term) ? 2 : rest.includes(term) ? 1 : 0,
 		);
