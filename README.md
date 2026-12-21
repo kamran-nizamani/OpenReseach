@@ -1,40 +1,79 @@
 # OpenResearch
 
-**OpenResearch** is an AI-native research workspace for discovering papers, reading evidence, comparing studies, and maintaining a research trail.
-
-## What is included
-- 🔎 Research discovery with relevance scoring
-- 📚 Personal paper library
-- 📖 Focused paper reader with an AI research brief
-- 🧠 Structured research signals: problem, approach, open question
-- 🔗 Evidence-map concept for claims and relationships
-- ⚖️ Side-by-side paper comparison
-- 📝 Persistent in-session research notes
-- 📱 Responsive dark research UI
+OpenResearch is a personal research workspace built with React and Vite. Explore six curated papers on AI agents and retrieval, import papers from [Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/), compare studies and keep notes in your browser.
 
 ## Run locally
 
-```bash
-npm install
+Use Node.js 24 and npm. The minimum supported Node version is 22.13. The GitHub repository and Vite base path use the spelling `OpenReseach`.
+
+```sh
+git clone https://github.com/kamran-nizamani/OpenReseach.git
+cd OpenReseach
+npm ci
 npm run dev
 ```
 
-Then open the Vite URL shown in the terminal.
+Open the URL printed by Vite, normally [localhost:5173/OpenReseach/](http://localhost:5173/OpenReseach/). No environment variables, tokens, database or login are required.
 
-## Architecture
+## Research workflow
 
-The current version is a frontend-first foundation. Paper data is isolated in `src/main.jsx` so it can be replaced with live providers later.
+- **Discover** searches the six starter papers and any imported records locally. All search terms must match. A term in the title, authors or tags earns two points. Other searchable fields earn one. The displayed match percentage uses two points per term as the maximum. Filter by type, sort by year or switch to list view.
+- **Import** looks up a DOI, a doi.org link or a bibliographic query. Choose a result to add it to the local catalog and library. Importing the same DOI again reuses the existing record.
+- **Library** starts with two bookmarks and three editable collections. Use the folder control on a saved paper to change membership. Removing a bookmark removes its memberships and keeps the paper and notes in Discover. Deleting a collection keeps its papers.
+- **Reader** opens the last selected paper. Each paper has its own notes. Cite copies a short plain-text reference, and Share copies the public source URL. If clipboard access fails, both offer manual copying.
+- **Compare** accepts two or three papers. An em dash indicates unavailable metadata. The comparison selection lasts until the page reloads.
+- **Ctrl+K** or **Cmd+K** opens workspace search. Enter opens the first match and Escape closes the dialog.
 
-Recommended production integrations:
-- Semantic Scholar / OpenAlex for paper metadata
-- arXiv for preprints
-- Supabase/Postgres for accounts, libraries and notes
-- pgvector for semantic search
-- An LLM gateway for summaries, evidence extraction and research questions
-- DOI/Crossref metadata for citation normalization
+The bundled research briefs, evidence summaries, questions and Copilot prompts are curated reading aids. Related papers share topic tags. These links do not establish citation or support relationships. Imported abstracts and citation counts come from Crossref when available and can be incomplete. Check the publication linked in Reader before relying on a finding or submitting a citation. The app has no live language model or full-text PDF extraction.
 
-## Product direction
+## Architecture and privacy
 
-OpenResearch should evolve from a paper browser into a **research operating system**: every paper, claim, note, citation and research question becomes a connected evidence object with provenance.
+| Area | Responsibility |
+| --- | --- |
+| `src/main.jsx` | React state, navigation, shortcuts and browser storage |
+| `src/papers.js` | Curated records, research signals and source links |
+| `src/workspace.js` | Search, citations, library updates and stored data validation |
+| `src/crossref.js` | DOI normalization, requests and metadata validation |
+| `src/Browse.jsx`, `src/Reader.jsx`, `src/Dialogs.jsx` | Discovery, collections, reading, comparison and dialogs |
+| `src/types.d.ts`, `src/styles.css` | Shared types for checked JavaScript and responsive styles |
 
-> Important: AI-generated summaries should always expose their source paper and should not be treated as primary evidence without verification.
+The browser stores notes, bookmarks, collections, imports and the last paper in `localStorage` under `openresearch.workspace.v1`. Data is local to the browser profile and origin. Development and preview ports have separate workspaces. Clearing site data removes the workspace. Storage is unencrypted and shared by pages on the same origin. Keep sensitive material elsewhere.
+
+Use one editing tab. When a saved snapshot has changed elsewhere, a warning tells you to copy unsaved notes before reloading. Simultaneous writes are not transactional. If storage is blocked, corrupt or full, changes may last only in memory. Large libraries are limited by browser storage and synchronous local writes. There is no server backup or account sync.
+
+### External API
+
+The app exposes no backend API. Only an explicit Import search sends the entered query to Crossref. Local search and note editing work without the provider.
+
+| Request | Result |
+| --- | --- |
+| `GET https://api.crossref.org/works/{doi}` | One matching DOI record |
+| `GET https://api.crossref.org/works?query.bibliographic=…&rows=8&select=…` | Up to eight bibliographic matches |
+
+Import requires network access. Responses are limited to 2 MiB and requests time out after 15 seconds. Closing the dialog cancels an in-flight request. Crossref can rate-limit requests, omit abstracts or lack a DOI. For a live smoke test, import `10.1038/nature14539` and verify that *Deep learning* opens with a DOI link and appears in Library after reload.
+
+## Quality checks
+
+```sh
+npm run check
+npm audit
+npx playwright install chromium
+npm run test:e2e
+```
+
+`npm run check` runs Biome lint and format checks, strict TypeScript checking of the JavaScript app, Node unit tests and the Vite production build. Individual commands are `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test` and `npm run build`.
+
+Playwright starts a preview of the existing build at port 4273. Rebuild after editing source files. Browser tests intercept Crossref requests so they can run independently of the live service. To use an installed Google Chrome instead of downloading Chromium, set `PLAYWRIGHT_CHANNEL=chrome` in the shell. For PowerShell use `$env:PLAYWRIGHT_CHANNEL = "chrome"`.
+
+## Build and GitHub Pages
+
+```sh
+npm run build
+npm run preview
+```
+
+Serve the generated `dist/` directory under `/OpenReseach/`. The base path is set in `vite.config.js`.
+
+The [workflow](.github/workflows/deploy-pages.yml) verifies pull requests targeting `main`. Pushes to `main` and manual runs on `main` also publish a successful build to GitHub Pages. Only the deploy job receives Pages write and identity-token permissions.
+
+Before the first deployment, select **Settings → Pages → Build and deployment → Source → GitHub Actions** in the repository. A missing Pages site can cause a `Get Pages site failed` error even after a successful build. See [GitHub’s publishing source guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
