@@ -9,6 +9,7 @@ import {
 	readWorkspace,
 	initialWorkspace,
 	toggleMember,
+	workspaceSnapshot,
 } from "../src/workspace.js";
 import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
 
@@ -168,4 +169,14 @@ test("cancelling an import cancels the provider request", async (t) => {
 	const request = lookup("research", controller.signal);
 	controller.abort();
 	await assert.rejects(request, { name: "AbortError" });
+});
+
+test("workspace snapshot preserves imports, notes, and collection membership", () => {
+	const ws = importPaper(initialWorkspace(), fromCrossref(entry));
+	ws.notes.aios = "Unbookmarked paper note";
+	ws.notes[entry.DOI.toLowerCase()] = "Imported paper note";
+	ws.collections[0].ids.push(entry.DOI.toLowerCase());
+	const snapshot = workspaceSnapshot(ws);
+	assert.deepEqual(readWorkspace(snapshot), ws);
+	assert.equal(JSON.parse(snapshot).notes.aios, "Unbookmarked paper note");
 });

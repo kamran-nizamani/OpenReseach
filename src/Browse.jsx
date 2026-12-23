@@ -17,10 +17,11 @@ import {
 	Layers3,
 	Trash2,
 	Folder,
+	Download,
 	ChevronRight,
 	SlidersHorizontal,
 } from "lucide-react";
-import { search, toggleMember } from "./workspace.js";
+import { search, toggleMember, workspaceSnapshot } from "./workspace.js";
 
 /** @param {BrowseProps & {filters: Filters, setFilters:(filters:Filters)=>void,setDialog:(title:string)=>void}} props */
 export function Discover({
@@ -307,6 +308,21 @@ export function LibraryView({
 	const saved = catalog.filter((p) => bookmarks.has(p.id));
 	const list = group ? saved.filter((p) => group.ids.includes(p.id)) : saved;
 	const [organize, setOrganize] = useState("");
+	function exportWorkspace() {
+		const url = URL.createObjectURL(
+			new Blob([workspaceSnapshot(ws)], { type: "application/json" }),
+		);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = "openresearch-workspace.json";
+		document.body.appendChild(link);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		}
+	}
 	function removeGroup() {
 		if (
 			!window.confirm("Delete this collection? Papers and notes will be kept.")
@@ -340,13 +356,23 @@ export function LibraryView({
 						<Trash2 size={16} /> Delete collection
 					</button>
 				) : (
-					<button
-						type="button"
-						className="header-btn"
-						onClick={() => setDialog("Add collection")}
-					>
-						<Plus size={16} /> Add collection
-					</button>
+					<div className="library-actions">
+						<button
+							type="button"
+							className="ghost-btn"
+							onClick={exportWorkspace}
+							title="Download an unencrypted copy of your papers and notes"
+						>
+							<Download size={16} /> Export workspace
+						</button>
+						<button
+							type="button"
+							className="header-btn"
+							onClick={() => setDialog("Add collection")}
+						>
+							<Plus size={16} /> Add collection
+						</button>
+					</div>
 				)}
 			</div>
 			<div className="library-stats">

@@ -20,6 +20,7 @@ Open the URL printed by Vite, normally [localhost:5173/OpenReseach/](http://loca
 - **Discover** searches the six starter papers and any imported records locally. All search terms must match. A term in the title, authors or tags earns two points. Other searchable fields earn one. The displayed match percentage uses two points per term as the maximum. Filter by type, sort by year or switch to list view.
 - **Import** looks up a DOI, a doi.org link or a bibliographic query. Choose a result to add it to the local catalog and library. Importing the same DOI again reuses the existing record.
 - **Library** starts with two bookmarks and three editable collections. Use the folder control on a saved paper to change membership. Removing a bookmark removes its memberships and keeps the paper and notes in Discover. Deleting a collection keeps its papers.
+- **Export workspace** in Library downloads the current notes, bookmarks, collections, imported paper metadata and last-read paper as JSON, including changes that could not be saved to browser storage. Keep the unencrypted file private; there is not yet an in-app restore command.
 - **Reader** opens the last selected paper. Each paper has its own notes. Cite copies a short plain-text reference, and Share copies the public source URL. If clipboard access fails, both offer manual copying.
 - **Compare** accepts two or three papers. An em dash indicates unavailable metadata. The comparison selection lasts until the page reloads.
 - **Ctrl+K** or **Cmd+K** opens workspace search. Enter opens the first match and Escape closes the dialog.
@@ -39,7 +40,7 @@ The bundled research briefs, evidence summaries, questions and Copilot prompts a
 
 The browser stores notes, bookmarks, collections, imports and the last paper in `localStorage` under `openresearch.workspace.v1`. Data is local to the browser profile and origin. Development and preview ports have separate workspaces. Clearing site data removes the workspace. Storage is unencrypted and shared by pages on the same origin. Keep sensitive material elsewhere.
 
-Use one editing tab. When a saved snapshot has changed elsewhere, a warning tells you to copy unsaved notes before reloading. Simultaneous writes are not transactional. If storage is blocked, corrupt or full, changes may last only in memory. Large libraries are limited by browser storage and synchronous local writes. There is no server backup or account sync.
+Use one editing tab. When a saved snapshot has changed elsewhere, a warning tells you to copy unsaved notes before reloading. Simultaneous writes are not transactional. If storage is blocked, corrupt or full, changes may last only in memory. Large libraries are limited by browser storage and synchronous local writes. There is no server backup or account sync. Export a local workspace snapshot before clearing browser data or closing a tab with a storage warning.
 
 ### External API
 

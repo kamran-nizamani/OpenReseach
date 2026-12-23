@@ -91,6 +91,11 @@ export function readWorkspace(raw) {
 	return data;
 }
 
+/** @param {Workspace} ws */
+export function workspaceSnapshot(ws) {
+	return `${JSON.stringify(ws, null, 2)}\n`;
+}
+
 /** @param {string[]} ids @param {string} id */
 function toggle(ids, id) {
 	return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];

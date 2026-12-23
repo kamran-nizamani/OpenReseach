@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 
 const first = "AIOS: LLM Agent Operating System";
@@ -253,4 +254,29 @@ test("mobile navigation, search and reading fit a narrow screen", async ({
 	await page.getByRole("textbox", { name: "Search papers" }).fill("RAG");
 	await button(page, "Clear search").click();
 	await expect(page.getByRole("article")).toHaveCount(6);
+});
+
+test("export includes current notes even when browser storage cannot save", async ({
+	page,
+}) => {
+	await page.evaluate(() =>
+		localStorage.setItem("openresearch.workspace.v1", "{bad"),
+	);
+	await page.reload();
+	await button(page, first).click();
+	await notes(page).fill("Keep this unsaved research note");
+	await nav(page, "Library").click();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export workspace").click();
+	const download = await pending;
+	expect(download.suggestedFilename()).toBe("openresearch-workspace.json");
+	const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
+	expect(snapshot.notes.aios).toBe("Keep this unsaved research note");
+	expect(snapshot.saved).toContain("lsfs");
+	expect(snapshot.collections).toHaveLength(3);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe("{bad");
 });
