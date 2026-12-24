@@ -40,7 +40,7 @@ The bundled research briefs, evidence summaries, questions and Copilot prompts a
 
 The browser stores notes, bookmarks, collections, imports and the last paper in `localStorage` under `openresearch.workspace.v1`. Data is local to the browser profile and origin. Development and preview ports have separate workspaces. Clearing site data removes the workspace. Storage is unencrypted and shared by pages on the same origin. Keep sensitive material elsewhere.
 
-Use one editing tab. When a saved snapshot has changed elsewhere, a warning tells you to copy unsaved notes before reloading. Simultaneous writes are not transactional. If storage is blocked, corrupt or full, changes may last only in memory. Large libraries are limited by browser storage and synchronous local writes. There is no server backup or account sync. Export a local workspace snapshot before clearing browser data or closing a tab with a storage warning.
+Use one editing tab. When a saved snapshot changes in another tab, the warning appears immediately when the browser delivers its storage event. The stale tab stops saving; export its current workspace from Library before reloading. A pre-write comparison remains as a fallback. Simultaneous writes are not transactional. If storage is blocked, corrupt or full, changes may last only in memory. Large libraries are limited by browser storage and synchronous local writes. There is no server backup or account sync. Export a local workspace snapshot before clearing browser data or closing a tab with a storage warning.
 
 ### External API
 

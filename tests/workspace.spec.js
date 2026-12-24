@@ -218,9 +218,20 @@ test("storage write failures and competing tabs do not silently lose notes", asy
 	const other = await context.newPage();
 	await other.goto("./");
 	await button(other, first).click();
+	await page.evaluate(() => localStorage.setItem("unrelated-setting", "1"));
+	await expect(other.getByRole("alert")).toHaveCount(0);
 	await notes(page).fill("first writer");
+	// The warning appears before any stale-tab edit or storage write.
+	await expect(other.getByRole("alert")).toContainText("another tab");
+	await expect(other.getByRole("alert")).toContainText("Export");
 	await notes(other).fill("second writer");
 	await expect(other.getByRole("alert")).toContainText("another tab");
+	await nav(other, "Library").click();
+	const pending = other.waitForEvent("download");
+	await button(other, "Export workspace").click();
+	const download = await pending;
+	const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
+	expect(snapshot.notes.aios).toBe("second writer");
 	await page.reload();
 	await nav(page, "Reader").click();
 	await expect(notes(page)).toHaveValue("first writer");
