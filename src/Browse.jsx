@@ -18,6 +18,7 @@ import {
 	Trash2,
 	Folder,
 	Download,
+	Upload,
 	ChevronRight,
 	SlidersHorizontal,
 } from "lucide-react";
@@ -364,6 +365,13 @@ export function LibraryView({
 							title="Download an unencrypted copy of your papers and notes"
 						>
 							<Download size={16} /> Export workspace
+						</button>
+						<button
+							type="button"
+							className="ghost-btn"
+							onClick={() => setDialog("Merge workspace")}
+						>
+							<Upload size={16} /> Merge workspace
 						</button>
 						<button
 							type="button"

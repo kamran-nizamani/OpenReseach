@@ -10,6 +10,9 @@ import {
 	initialWorkspace,
 	toggleMember,
 	workspaceSnapshot,
+	readBackup,
+	mergeWorkspace,
+	MAX_BACKUP_BYTES,
 } from "../src/workspace.js";
 import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
 
@@ -179,4 +182,69 @@ test("workspace snapshot preserves imports, notes, and collection membership", (
 	const snapshot = workspaceSnapshot(ws);
 	assert.deepEqual(readWorkspace(snapshot), ws);
 	assert.equal(JSON.parse(snapshot).notes.aios, "Unbookmarked paper note");
+});
+
+test("backup merge never overwrites current notes, imported metadata or reading position", () => {
+	const paper = fromCrossref(entry);
+	const current = importPaper(initialWorkspace(), paper);
+	current.notes.aios = "current note";
+	current.notes.lsfs = "";
+	current.lastRead = "lsfs";
+	const incoming = importPaper(initialWorkspace(), {
+		...paper,
+		title: "older metadata",
+	});
+	incoming.saved.push("rag");
+	incoming.notes.aios = "older note";
+	incoming.notes.lsfs = "older nonempty";
+	incoming.notes.rag = "recovered note";
+	incoming.collections = [
+		{ name: "rag & agents", ids: ["rag", "arena"] },
+		{ name: "Recovered", ids: ["rag"] },
+	];
+	incoming.lastRead = "rag";
+	const before = structuredClone(current);
+	const backup = readBackup(workspaceSnapshot(incoming));
+	const { ws, summary } = mergeWorkspace(current, backup);
+	assert.deepEqual(current, before);
+	assert.equal(ws.notes.aios, "current note");
+	assert.equal(ws.notes.lsfs, "");
+	assert.equal(ws.notes.rag, "recovered note");
+	assert.equal(ws.imports[0].title, paper.title);
+	assert.equal(ws.lastRead, "lsfs");
+	assert.deepEqual(ws.collections.find((c) => c.name === "RAG & Agents").ids, [
+		"arena",
+		"rag",
+	]);
+	assert.deepEqual(summary, {
+		addedBookmarks: 1,
+		addedImports: 0,
+		addedNotes: 1,
+		noteConflicts: 2,
+		addedCollections: 1,
+		addedMemberships: 2,
+	});
+	assert.deepEqual(readWorkspace(workspaceSnapshot(ws)), ws);
+	assert.deepEqual(mergeWorkspace(ws, backup).ws, ws);
+});
+
+test("backup imports deduplicate and accept only validated bounded snapshots", () => {
+	const current = initialWorkspace();
+	const incoming = importPaper(initialWorkspace(), fromCrossref(entry));
+	incoming.notes[incoming.lastRead] = "note for imported paper";
+	incoming.imports[0].extra = "not part of a paper";
+	const { ws, summary } = mergeWorkspace(
+		current,
+		readBackup(workspaceSnapshot(incoming)),
+	);
+	assert.equal(summary.addedImports, 1);
+	assert.equal(ws.imports[0].extra, undefined);
+	assert.equal(ws.notes[incoming.lastRead], "note for imported paper");
+	assert.deepEqual(readWorkspace(workspaceSnapshot(ws)), ws);
+	assert.throws(() => readBackup("{"), /invalid/i);
+	assert.throws(
+		() => readBackup(JSON.stringify({ ...incoming, saved: ["unknown"] })),
+		/invalid/i,
+	);
+	assert.throws(() => readBackup("x".repeat(MAX_BACKUP_BYTES + 1)), /larger/i);
 });

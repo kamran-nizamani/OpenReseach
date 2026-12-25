@@ -291,3 +291,62 @@ test("export includes current notes even when browser storage cannot save", asyn
 		),
 	).toBe("{bad");
 });
+
+test("backup merge previews locally, preserves current notes and persists only after apply", async ({
+	page,
+}) => {
+	const current = {
+		saved: ["lsfs"],
+		imports: [],
+		notes: { aios: "current note" },
+		lastRead: "aios",
+		collections: [{ name: "Existing", ids: ["lsfs"] }],
+	};
+	await page.evaluate(
+		(ws) =>
+			localStorage.setItem("openresearch.workspace.v1", JSON.stringify(ws)),
+		current,
+	);
+	await page.reload();
+	await nav(page, "Library").click();
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { aios: "older conflict", rag: "recovered note" },
+		lastRead: "rag",
+		collections: [{ name: "Existing", ids: ["rag"] }],
+	};
+	const choose = (content) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(content),
+		});
+	await button(page, "Merge workspace").click();
+	await choose("{");
+	await expect(page.getByRole("alert")).toContainText("Invalid OpenResearch");
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+	await choose(JSON.stringify(backup));
+	await expect(page.getByRole("status")).toContainText(
+		"Conflicting current notes kept: 1",
+	);
+	await button(page, "Close dialog").click();
+	expect(
+		await page.evaluate(() =>
+			JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+		),
+	).toEqual(current);
+	await button(page, "Merge workspace").click();
+	await choose(JSON.stringify(backup));
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = await page.evaluate(() =>
+		JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+	);
+	expect(merged.notes).toEqual({ aios: "current note", rag: "recovered note" });
+	expect(merged.saved).toEqual(["lsfs", "rag"]);
+	expect(merged.collections).toEqual([
+		{ name: "Existing", ids: ["lsfs", "rag"] },
+	]);
+	expect(merged.lastRead).toBe("aios");
+});

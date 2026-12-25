@@ -184,3 +184,95 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 			: (b.score ?? 0) - (a.score ?? 0),
 	);
 }
+
+export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
+
+/** Validate an explicitly selected local JSON backup before previewing it.
+ * @param {string} raw @returns {Workspace}
+ */
+export function readBackup(raw) {
+	if (
+		raw.length > MAX_BACKUP_BYTES ||
+		new TextEncoder().encode(raw).byteLength > MAX_BACKUP_BYTES
+	)
+		throw new Error("Workspace backup is larger than 5 MiB.");
+	try {
+		return readWorkspace(raw);
+	} catch {
+		throw new Error("Invalid OpenResearch workspace backup.");
+	}
+}
+
+/** Merge only missing data. Current notes, paper metadata and reading position
+ * are never replaced by a backup. Both workspaces must already be validated.
+ * @param {Workspace} current @param {Workspace} incoming
+ */
+export function mergeWorkspace(current, incoming) {
+	const saved = [...new Set([...current.saved, ...incoming.saved])];
+	const imported = new Set(current.imports.map((p) => p.id));
+	const additions = incoming.imports
+		.filter((p) => !imported.has(p.id))
+		.map((p) => ({
+			id: p.id,
+			doi: p.doi,
+			source: p.source,
+			title: p.title,
+			authors: p.authors,
+			year: p.year,
+			venue: p.venue,
+			abstract: p.abstract,
+			citations: p.citations,
+			type: p.type,
+			tags: [],
+		}));
+	const notes = { ...current.notes };
+	let addedNotes = 0,
+		noteConflicts = 0;
+	for (const [id, note] of Object.entries(incoming.notes)) {
+		if (!Object.hasOwn(notes, id)) {
+			notes[id] = note;
+			addedNotes++;
+		} else if (notes[id] !== note) noteConflicts++;
+	}
+	const collections = current.collections.map((c) => ({
+		name: c.name,
+		ids: [...c.ids],
+	}));
+	const names = new Map(collections.map((c) => [c.name.toLowerCase(), c]));
+	let addedCollections = 0,
+		addedMemberships = 0;
+	for (const c of incoming.collections) {
+		const key = c.name.toLowerCase();
+		const existing = names.get(key);
+		if (existing) {
+			const ids = [...new Set([...existing.ids, ...c.ids])];
+			addedMemberships += ids.length - existing.ids.length;
+			existing.ids = ids;
+		} else {
+			const added = { name: c.name, ids: [...c.ids] };
+			collections.push(added);
+			names.set(key, added);
+			addedCollections++;
+			addedMemberships += added.ids.length;
+		}
+	}
+	/** @type {Workspace} */
+	const ws = {
+		saved,
+		imports: [...current.imports, ...additions],
+		notes,
+		collections,
+		lastRead: current.lastRead,
+	};
+	return {
+		ws,
+		summary: {
+			addedBookmarks: saved.length - current.saved.length,
+			addedImports: additions.length,
+			addedNotes,
+			noteConflicts,
+			addedCollections,
+			addedMemberships,
+		},
+	};
+}
