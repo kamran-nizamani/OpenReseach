@@ -11,6 +11,7 @@ import {
 	toggleMember,
 	workspaceSnapshot,
 	readBackup,
+	readBackupBytes,
 	mergeWorkspace,
 	MAX_BACKUP_BYTES,
 } from "../src/workspace.js";
@@ -247,4 +248,38 @@ test("backup imports deduplicate and accept only validated bounded snapshots", (
 		/invalid/i,
 	);
 	assert.throws(() => readBackup("x".repeat(MAX_BACKUP_BYTES + 1)), /larger/i);
+});
+
+test("binary backup decoding preserves UTF-8 and rejects malformed byte sequences", () => {
+	const ws = initialWorkspace();
+	ws.notes.rag = "سنڌي اردو 中文 �";
+	const raw = workspaceSnapshot(ws);
+	const encoded = Buffer.from(raw);
+	assert.deepEqual(readBackupBytes(encoded), ws);
+	assert.deepEqual(
+		readBackupBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), encoded])),
+		ws,
+	);
+	const [prefix, suffix] = raw.split(ws.notes.rag);
+	for (const malformed of [
+		[0xc3, 0x28],
+		[0xed, 0xa0, 0x80],
+		[0xff],
+		[0xe2, 0x82],
+	]) {
+		const bad = Buffer.concat([
+			Buffer.from(prefix),
+			Buffer.from(malformed),
+			Buffer.from(suffix),
+		]);
+		assert.throws(() => readBackupBytes(bad), /Invalid UTF-8/);
+	}
+	assert.throws(
+		() => readBackupBytes(new Uint8Array(MAX_BACKUP_BYTES + 1)),
+		/larger than 5 MiB/,
+	);
+	assert.throws(
+		() => readBackupBytes(Buffer.from("{")),
+		/Invalid OpenResearch/,
+	);
 });

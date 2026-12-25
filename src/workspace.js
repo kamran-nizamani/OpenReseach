@@ -203,6 +203,23 @@ export function readBackup(raw) {
 	}
 }
 
+/** Decode a local backup without silently replacing corrupt bytes in notes.
+ * @param {ArrayBuffer|Uint8Array} bytes @returns {Workspace}
+ */
+export function readBackupBytes(bytes) {
+	if (bytes.byteLength > MAX_BACKUP_BYTES)
+		throw new Error("Workspace backup is larger than 5 MiB.");
+	let raw;
+	try {
+		raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		throw new Error(
+			"Invalid UTF-8 in workspace backup. Keep the original file.",
+		);
+	}
+	return readBackup(raw);
+}
+
 /** Merge only missing data. Current notes, paper metadata and reading position
  * are never replaced by a backup. Both workspaces must already be validated.
  * @param {Workspace} current @param {Workspace} incoming

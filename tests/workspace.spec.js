@@ -350,3 +350,43 @@ test("backup merge previews locally, preserves current notes and persists only a
 	]);
 	expect(merged.lastRead).toBe("aios");
 });
+
+test("backup merge rejects corrupt UTF-8 without changing notes and accepts valid multilingual text", async ({
+	page,
+}) => {
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { rag: "اردو 中文 �" },
+		lastRead: "rag",
+		collections: [],
+	};
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	await button(page, "Merge workspace").click();
+	const choose = (buffer) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer,
+		});
+	// A malformed UTF-8 sequence inside an otherwise valid JSON string.
+	const [prefix, suffix] = JSON.stringify(backup).split(backup.notes.rag);
+	const bad = Buffer.concat([
+		Buffer.from(prefix),
+		Buffer.from([0xc3, 0x28]),
+		Buffer.from(suffix),
+	]);
+	await choose(bad);
+	await expect(page.getByRole("alert")).toContainText("Invalid UTF-8");
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+	expect(await stored()).toBe(before);
+	// A literal replacement character is valid data and must not be rejected.
+	await choose(Buffer.from(JSON.stringify(backup)));
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	expect(JSON.parse(await stored()).notes.rag).toBe(backup.notes.rag);
+});

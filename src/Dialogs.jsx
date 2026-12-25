@@ -4,7 +4,7 @@ import { Search, X, BookOpen, Library } from "lucide-react";
 import { lookup } from "./crossref.js";
 import {
 	search,
-	readBackup,
+	readBackupBytes,
 	mergeWorkspace,
 	MAX_BACKUP_BYTES,
 } from "./workspace.js";
@@ -288,7 +288,7 @@ function MergeWorkspace({ ws, update, close }) {
 		}
 		setBusy(true);
 		try {
-			setBackup(readBackup(await file.text()));
+			setBackup(readBackupBytes(await file.arrayBuffer()));
 		} catch (err) {
 			setError(
 				err instanceof Error ? err.message : "Cannot read workspace backup.",
