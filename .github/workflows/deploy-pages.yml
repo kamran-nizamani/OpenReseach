@@ -2,7 +2,7 @@ name: Verify OpenResearch and deploy Pages
 
 on:
   pull_request:
-    branches: [main, feat/workspace-json-export]
+    branches: [main, feat/workspace-json-export, fix/doi-identity-validation]
   push:
     branches: [main]
   workflow_dispatch:

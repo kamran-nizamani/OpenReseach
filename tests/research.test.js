@@ -161,6 +161,27 @@ test("the same published DOI reuses the curated record", () => {
 	assert.equal(ws.imports.length, 0);
 	assert.ok(ws.saved.includes("ragas"));
 });
+test("workspace backup cannot create a duplicate curated paper by DOI", () => {
+	const doi = "10.18653/v1/2024.eacl-demo.16";
+	const curated = papers.find((paper) => paper.doi === doi);
+	assert.ok(curated);
+	const duplicate = {
+		...fromCrossref(entry),
+		id: doi,
+		doi,
+		source: `https://doi.org/${doi}`,
+	};
+	const incoming = importPaper(initialWorkspace(), duplicate);
+	incoming.notes[doi] = "Conflicting copy of the same curated paper";
+	assert.throws(() => readBackup(workspaceSnapshot(incoming)), /invalid/i);
+	assert.throws(
+		() => readWorkspace(workspaceSnapshot(incoming)),
+		/duplicate DOI/i,
+	);
+	const valid = importPaper(initialWorkspace(), curated);
+	valid.notes[curated.id] = "Original curated paper note";
+	assert.deepEqual(readBackup(workspaceSnapshot(valid)), valid);
+});
 test("Crossref handles missing records, rate limits and malformed data", async (t) => {
 	const mock = t.mock.method(
 		globalThis,
