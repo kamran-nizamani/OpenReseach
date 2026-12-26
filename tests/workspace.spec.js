@@ -505,3 +505,34 @@ test("Crossref refuses damaged metadata before importing and allows retry", asyn
 		page.getByRole("heading", { name: "研究 � café" }),
 	).toBeVisible();
 });
+
+test("Crossref rejects malformed DOI identity before import and retry works", async ({
+	page,
+}) => {
+	let calls = 0;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					items: [
+						{
+							DOI: ++calls === 1 ? "10.1234/test\u0000" : "10.1234/test",
+							title: ["Identity test"],
+						},
+					],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("identity test");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText("Invalid paper metadata");
+	await expect(button(page, /^Identity test/)).toHaveCount(0);
+	await button(page, "Search Crossref").click();
+	await button(page, /^Identity test/).click();
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://doi.org/10.1234/test",
+	);
+});

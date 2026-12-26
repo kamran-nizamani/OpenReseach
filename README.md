@@ -78,3 +78,5 @@ Serve the generated `dist/` directory under `/OpenReseach/`. The base path is se
 The [workflow](.github/workflows/deploy-pages.yml) verifies pull requests targeting `main`. Pushes to `main` and manual runs on `main` also publish a successful build to GitHub Pages. Only the deploy job receives Pages write and identity-token permissions.
 
 Before the first deployment, select **Settings → Pages → Build and deployment → Source → GitHub Actions** in the repository. A missing Pages site can cause a `Get Pages site failed` error even after a successful build. See [GitHub’s publishing source guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+
+DOI import rejects control characters and unpaired UTF-16 surrogates before a lookup or backup merge, preventing malformed identifiers from becoming different browser links. Valid multilingual DOI text is preserved.
