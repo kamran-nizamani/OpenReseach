@@ -390,3 +390,83 @@ test("backup merge rejects corrupt UTF-8 without changing notes and accepts vali
 	await page.reload();
 	expect(JSON.parse(await stored()).notes.rag).toBe(backup.notes.rag);
 });
+
+test("large multilingual exports stay complete and warn if the merge limit is exceeded", async ({
+	page,
+}) => {
+	const seed = async (extra) => {
+		await page.evaluate((extra) => {
+			const ws = {
+				saved: ["rag"],
+				imports: [],
+				notes: { rag: "" },
+				lastRead: "rag",
+				collections: [{ name: "Research", ids: ["rag"] }],
+			};
+			const space =
+				5 * 1024 * 1024 -
+				new TextEncoder().encode(JSON.stringify(ws)).byteLength;
+			ws.notes.rag =
+				"研".repeat(Math.floor(space / 3)) + "x".repeat((space % 3) + extra);
+			localStorage.setItem("openresearch.workspace.v1", JSON.stringify(ws));
+		}, extra);
+		await page.reload();
+		await nav(page, "Library").click();
+	};
+	const download = async () => {
+		const pending = page.waitForEvent("download");
+		await button(page, "Export workspace").click();
+		return readFile(await (await pending).path());
+	};
+	await seed(0);
+	const data = await download();
+	expect(data.byteLength).toBe(5 * 1024 * 1024);
+	expect(JSON.parse(data.toString("utf8")).notes.rag).toBe(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	);
+	await page.evaluate(() =>
+		localStorage.removeItem("openresearch.workspace.v1"),
+	);
+	await page.reload();
+	await nav(page, "Library").click();
+	await button(page, "Merge workspace").click();
+	await page.getByLabel("Workspace JSON file").setInputFiles({
+		name: "backup.json",
+		mimeType: "application/json",
+		buffer: data,
+	});
+	await expect(page.getByRole("dialog").getByRole("status")).toContainText(
+		"1 notes",
+	);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	expect(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	).toBe(JSON.parse(data.toString("utf8")).notes.rag);
+	await seed(9);
+	const archive = await download();
+	expect(archive.byteLength).toBeGreaterThan(5 * 1024 * 1024);
+	expect(JSON.parse(archive.toString("utf8")).notes.rag).toBe(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	);
+	await expect(page.getByRole("status")).toContainText("too large to merge");
+	await button(page, "Merge workspace").click();
+	await page.getByLabel("Workspace JSON file").setInputFiles({
+		name: "archive.json",
+		mimeType: "application/json",
+		buffer: archive,
+	});
+	await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+		"larger than 5 MiB",
+	);
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+});

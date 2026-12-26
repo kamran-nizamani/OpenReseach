@@ -22,7 +22,12 @@ import {
 	ChevronRight,
 	SlidersHorizontal,
 } from "lucide-react";
-import { search, toggleMember, workspaceSnapshot } from "./workspace.js";
+import {
+	search,
+	toggleMember,
+	workspaceSnapshot,
+	MAX_BACKUP_BYTES,
+} from "./workspace.js";
 
 /** @param {BrowseProps & {filters: Filters, setFilters:(filters:Filters)=>void,setDialog:(title:string)=>void}} props */
 export function Discover({
@@ -309,10 +314,13 @@ export function LibraryView({
 	const saved = catalog.filter((p) => bookmarks.has(p.id));
 	const list = group ? saved.filter((p) => group.ids.includes(p.id)) : saved;
 	const [organize, setOrganize] = useState("");
+	const [archiveOnly, setArchiveOnly] = useState(false);
 	function exportWorkspace() {
-		const url = URL.createObjectURL(
-			new Blob([workspaceSnapshot(ws)], { type: "application/json" }),
-		);
+		const blob = new Blob([workspaceSnapshot(ws)], {
+			type: "application/json",
+		});
+		setArchiveOnly(blob.size > MAX_BACKUP_BYTES);
+		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
 		link.href = url;
 		link.download = "openresearch-workspace.json";
@@ -383,6 +391,12 @@ export function LibraryView({
 					</div>
 				)}
 			</div>
+			{!group && archiveOnly && (
+				<p className="warning" role="status">
+					This full JSON archive is too large to merge (5 MiB limit). Keep it
+					private for manual recovery; no records were omitted.
+				</p>
+			)}
 			<div className="library-stats">
 				<Stat icon={<BookOpen />} value={list.length} label="Saved papers" />
 				<Stat

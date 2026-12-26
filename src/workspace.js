@@ -3,6 +3,7 @@ import { doiFrom } from "./crossref.js";
 import { papers } from "./papers.js";
 
 export const storageKey = "openresearch.workspace.v1";
+export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 /** @returns {Workspace} */
 export function initialWorkspace() {
 	return {
@@ -93,7 +94,12 @@ export function readWorkspace(raw) {
 
 /** @param {Workspace} ws */
 export function workspaceSnapshot(ws) {
-	return `${JSON.stringify(ws, null, 2)}\n`;
+	const pretty = `${JSON.stringify(ws, null, 2)}\n`;
+	// Keep readable exports whenever possible. Whitespace alone must not
+	// push an otherwise mergeable snapshot over the UTF-8 byte limit.
+	return new TextEncoder().encode(pretty).byteLength <= MAX_BACKUP_BYTES
+		? pretty
+		: JSON.stringify(ws);
 }
 
 /** @param {string[]} ids @param {string} id */
@@ -184,8 +190,6 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 			: (b.score ?? 0) - (a.score ?? 0),
 	);
 }
-
-export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 
 /** Validate an explicitly selected local JSON backup before previewing it.
  * @param {string} raw @returns {Workspace}

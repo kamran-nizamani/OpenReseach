@@ -283,3 +283,21 @@ test("binary backup decoding preserves UTF-8 and rejects malformed byte sequence
 		/Invalid OpenResearch/,
 	);
 });
+
+test("large snapshots omit formatting only when it would exceed the merge limit", () => {
+	const ws = initialWorkspace();
+	ws.notes.rag = "";
+	const baseBytes = Buffer.byteLength(JSON.stringify(ws));
+	const available = MAX_BACKUP_BYTES - baseBytes;
+	ws.notes.rag =
+		"研".repeat(Math.floor(available / 3)) + "x".repeat(available % 3);
+	assert.ok(Buffer.byteLength(JSON.stringify(ws, null, 2)) > MAX_BACKUP_BYTES);
+	const snapshot = workspaceSnapshot(ws);
+	assert.equal(Buffer.byteLength(snapshot), MAX_BACKUP_BYTES);
+	assert.deepEqual(readBackup(snapshot), ws);
+	ws.notes.rag += "x";
+	const archive = workspaceSnapshot(ws);
+	assert.ok(Buffer.byteLength(archive) > MAX_BACKUP_BYTES);
+	assert.deepEqual(readWorkspace(archive), ws);
+	assert.throws(() => readBackup(archive), /larger than 5 MiB/);
+});
