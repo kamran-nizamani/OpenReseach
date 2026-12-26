@@ -121,7 +121,7 @@ export async function lookup(query, signal = undefined) {
 async function readMetadata(response) {
 	if (!response.body) throw new Error("Empty response from Crossref.");
 	const reader = response.body.getReader();
-	const decoder = new TextDecoder();
+	const decoder = new TextDecoder("utf-8", { fatal: true });
 	let size = 0;
 	let json = "";
 	while (true) {
@@ -134,10 +134,20 @@ async function readMetadata(response) {
 				"Crossref response too large. Try a more specific search.",
 			);
 		}
-		json += decoder.decode(value, { stream: true });
+		try {
+			json += decoder.decode(value, { stream: true });
+		} catch {
+			await reader.cancel().catch(() => {});
+			throw new Error("Invalid UTF-8 in Crossref response. Try again later.");
+		}
 	}
 	try {
-		return JSON.parse(json + decoder.decode());
+		json += decoder.decode();
+	} catch {
+		throw new Error("Invalid UTF-8 in Crossref response. Try again later.");
+	}
+	try {
+		return JSON.parse(json);
 	} catch {
 		throw new Error("Invalid response from Crossref.");
 	}

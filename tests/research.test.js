@@ -301,3 +301,37 @@ test("large snapshots omit formatting only when it would exceed the merge limit"
 	assert.deepEqual(readWorkspace(archive), ws);
 	assert.throws(() => readBackup(archive), /larger than 5 MiB/);
 });
+
+test("Crossref rejects damaged UTF-8 but preserves valid multilingual metadata", async (t) => {
+	const body = JSON.stringify({
+		message: { ...entry, title: ["研究 � café"] },
+	});
+	const bytes = new TextEncoder().encode(body);
+	const offset = bytes.indexOf(0xef);
+	assert.ok(offset > 0);
+	const damaged = bytes.slice();
+	damaged[offset + 1] = 0x20;
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(damaged),
+	);
+	await assert.rejects(lookup(entry.DOI), /invalid UTF-8/i);
+	mock.mock.mockImplementation(
+		async () => new Response(bytes.slice(0, offset + 1)),
+	);
+	await assert.rejects(lookup(entry.DOI), /invalid UTF-8/i);
+	mock.mock.mockImplementation(
+		async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(bytes.slice(0, offset + 1));
+						controller.enqueue(bytes.slice(offset + 1));
+						controller.close();
+					},
+				}),
+			),
+	);
+	assert.equal((await lookup(entry.DOI))[0].title, "研究 � café");
+});

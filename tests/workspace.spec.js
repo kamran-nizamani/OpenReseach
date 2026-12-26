@@ -470,3 +470,38 @@ test("large multilingual exports stay complete and warn if the merge limit is ex
 	);
 	await expect(button(page, "Apply merge")).toHaveCount(0);
 });
+
+test("Crossref refuses damaged metadata before importing and allows retry", async ({
+	page,
+}) => {
+	const good = Buffer.from(
+		JSON.stringify({
+			message: { DOI: "10.1234/test", title: ["研究 � café"] },
+		}),
+	);
+	const offset = good.indexOf(Buffer.from("�"));
+	const damaged = Buffer.from(good);
+	damaged[offset + 1] = 0x20;
+	let requests = 0;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			contentType: "application/json",
+			body: ++requests === 1 ? damaged : good,
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("10.1234/test");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText("Invalid UTF-8");
+	await expect(page.getByRole("button", { name: /研究/ })).toHaveCount(0);
+	await button(page, "Search Crossref").click();
+	await button(page, /^研究 � café/).click();
+	await expect(
+		page.getByRole("heading", { name: "研究 � café" }),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Reader").click();
+	await expect(
+		page.getByRole("heading", { name: "研究 � café" }),
+	).toBeVisible();
+});
