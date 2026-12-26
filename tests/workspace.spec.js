@@ -536,3 +536,47 @@ test("Crossref rejects malformed DOI identity before import and retry works", as
 		"https://doi.org/10.1234/test",
 	);
 });
+
+test("backup with duplicate curated DOI is rejected before merge", async ({
+	page,
+}) => {
+	const doi = "10.18653/v1/2024.eacl-demo.16";
+	const backup = {
+		saved: [doi],
+		imports: [
+			{
+				id: doi,
+				doi,
+				source: `https://doi.org/${doi}`,
+				title: "Duplicate curated paper",
+				authors: "Test Author",
+				year: 2024,
+				venue: "Test",
+				abstract: "",
+				citations: 1,
+				type: "Imported",
+				tags: [],
+			},
+		],
+		notes: { [doi]: "Do not silently combine this note" },
+		lastRead: doi,
+		collections: [],
+	};
+	const current = await page.evaluate(() =>
+		localStorage.getItem("openresearch.workspace.v1"),
+	);
+	await nav(page, "Library").click();
+	await button(page, "Merge workspace").click();
+	await page.getByLabel("Workspace JSON file").setInputFiles({
+		name: "duplicate.json",
+		mimeType: "application/json",
+		buffer: Buffer.from(JSON.stringify(backup)),
+	});
+	await expect(page.getByRole("alert")).toContainText("Invalid OpenResearch");
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe(current);
+});

@@ -59,6 +59,11 @@ export function readWorkspace(raw) {
 	const data = JSON.parse(raw);
 	if (!Array.isArray(data?.imports) || !data.imports.every(validImport))
 		throw new Error("Invalid imports");
+	// Curated catalog IDs are local slugs, whereas imported IDs are DOIs.
+	// A backup must not create a second identity for the same paper.
+	const curatedDois = new Set(papers.map((paper) => paper.doi).filter(Boolean));
+	if (data.imports.some((paper) => curatedDois.has(paper.doi)))
+		throw new Error("Invalid imports: duplicate DOI of curated paper");
 	const all = [...papers, ...data.imports];
 	const known = new Set(all.map((p) => p.id));
 	const validNotes =
