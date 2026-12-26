@@ -17,10 +17,17 @@ import {
 	Layers3,
 	Trash2,
 	Folder,
+	Download,
+	Upload,
 	ChevronRight,
 	SlidersHorizontal,
 } from "lucide-react";
-import { search, toggleMember } from "./workspace.js";
+import {
+	search,
+	toggleMember,
+	workspaceSnapshot,
+	MAX_BACKUP_BYTES,
+} from "./workspace.js";
 
 /** @param {BrowseProps & {filters: Filters, setFilters:(filters:Filters)=>void,setDialog:(title:string)=>void}} props */
 export function Discover({
@@ -307,6 +314,24 @@ export function LibraryView({
 	const saved = catalog.filter((p) => bookmarks.has(p.id));
 	const list = group ? saved.filter((p) => group.ids.includes(p.id)) : saved;
 	const [organize, setOrganize] = useState("");
+	const [archiveOnly, setArchiveOnly] = useState(false);
+	function exportWorkspace() {
+		const blob = new Blob([workspaceSnapshot(ws)], {
+			type: "application/json",
+		});
+		setArchiveOnly(blob.size > MAX_BACKUP_BYTES);
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = "openresearch-workspace.json";
+		document.body.appendChild(link);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		}
+	}
 	function removeGroup() {
 		if (
 			!window.confirm("Delete this collection? Papers and notes will be kept.")
@@ -340,15 +365,38 @@ export function LibraryView({
 						<Trash2 size={16} /> Delete collection
 					</button>
 				) : (
-					<button
-						type="button"
-						className="header-btn"
-						onClick={() => setDialog("Add collection")}
-					>
-						<Plus size={16} /> Add collection
-					</button>
+					<div className="library-actions">
+						<button
+							type="button"
+							className="ghost-btn"
+							onClick={exportWorkspace}
+							title="Download an unencrypted copy of your papers and notes"
+						>
+							<Download size={16} /> Export workspace
+						</button>
+						<button
+							type="button"
+							className="ghost-btn"
+							onClick={() => setDialog("Merge workspace")}
+						>
+							<Upload size={16} /> Merge workspace
+						</button>
+						<button
+							type="button"
+							className="header-btn"
+							onClick={() => setDialog("Add collection")}
+						>
+							<Plus size={16} /> Add collection
+						</button>
+					</div>
 				)}
 			</div>
+			{!group && archiveOnly && (
+				<p className="warning" role="status">
+					This full JSON archive is too large to merge (5 MiB limit). Keep it
+					private for manual recovery; no records were omitted.
+				</p>
+			)}
 			<div className="library-stats">
 				<Stat icon={<BookOpen />} value={list.length} label="Saved papers" />
 				<Stat

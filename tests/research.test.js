@@ -9,6 +9,11 @@ import {
 	readWorkspace,
 	initialWorkspace,
 	toggleMember,
+	workspaceSnapshot,
+	readBackup,
+	readBackupBytes,
+	mergeWorkspace,
+	MAX_BACKUP_BYTES,
 } from "../src/workspace.js";
 import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
 
@@ -168,4 +173,165 @@ test("cancelling an import cancels the provider request", async (t) => {
 	const request = lookup("research", controller.signal);
 	controller.abort();
 	await assert.rejects(request, { name: "AbortError" });
+});
+
+test("workspace snapshot preserves imports, notes, and collection membership", () => {
+	const ws = importPaper(initialWorkspace(), fromCrossref(entry));
+	ws.notes.aios = "Unbookmarked paper note";
+	ws.notes[entry.DOI.toLowerCase()] = "Imported paper note";
+	ws.collections[0].ids.push(entry.DOI.toLowerCase());
+	const snapshot = workspaceSnapshot(ws);
+	assert.deepEqual(readWorkspace(snapshot), ws);
+	assert.equal(JSON.parse(snapshot).notes.aios, "Unbookmarked paper note");
+});
+
+test("backup merge never overwrites current notes, imported metadata or reading position", () => {
+	const paper = fromCrossref(entry);
+	const current = importPaper(initialWorkspace(), paper);
+	current.notes.aios = "current note";
+	current.notes.lsfs = "";
+	current.lastRead = "lsfs";
+	const incoming = importPaper(initialWorkspace(), {
+		...paper,
+		title: "older metadata",
+	});
+	incoming.saved.push("rag");
+	incoming.notes.aios = "older note";
+	incoming.notes.lsfs = "older nonempty";
+	incoming.notes.rag = "recovered note";
+	incoming.collections = [
+		{ name: "rag & agents", ids: ["rag", "arena"] },
+		{ name: "Recovered", ids: ["rag"] },
+	];
+	incoming.lastRead = "rag";
+	const before = structuredClone(current);
+	const backup = readBackup(workspaceSnapshot(incoming));
+	const { ws, summary } = mergeWorkspace(current, backup);
+	assert.deepEqual(current, before);
+	assert.equal(ws.notes.aios, "current note");
+	assert.equal(ws.notes.lsfs, "");
+	assert.equal(ws.notes.rag, "recovered note");
+	assert.equal(ws.imports[0].title, paper.title);
+	assert.equal(ws.lastRead, "lsfs");
+	assert.deepEqual(ws.collections.find((c) => c.name === "RAG & Agents").ids, [
+		"arena",
+		"rag",
+	]);
+	assert.deepEqual(summary, {
+		addedBookmarks: 1,
+		addedImports: 0,
+		addedNotes: 1,
+		noteConflicts: 2,
+		addedCollections: 1,
+		addedMemberships: 2,
+	});
+	assert.deepEqual(readWorkspace(workspaceSnapshot(ws)), ws);
+	assert.deepEqual(mergeWorkspace(ws, backup).ws, ws);
+});
+
+test("backup imports deduplicate and accept only validated bounded snapshots", () => {
+	const current = initialWorkspace();
+	const incoming = importPaper(initialWorkspace(), fromCrossref(entry));
+	incoming.notes[incoming.lastRead] = "note for imported paper";
+	incoming.imports[0].extra = "not part of a paper";
+	const { ws, summary } = mergeWorkspace(
+		current,
+		readBackup(workspaceSnapshot(incoming)),
+	);
+	assert.equal(summary.addedImports, 1);
+	assert.equal(ws.imports[0].extra, undefined);
+	assert.equal(ws.notes[incoming.lastRead], "note for imported paper");
+	assert.deepEqual(readWorkspace(workspaceSnapshot(ws)), ws);
+	assert.throws(() => readBackup("{"), /invalid/i);
+	assert.throws(
+		() => readBackup(JSON.stringify({ ...incoming, saved: ["unknown"] })),
+		/invalid/i,
+	);
+	assert.throws(() => readBackup("x".repeat(MAX_BACKUP_BYTES + 1)), /larger/i);
+});
+
+test("binary backup decoding preserves UTF-8 and rejects malformed byte sequences", () => {
+	const ws = initialWorkspace();
+	ws.notes.rag = "سنڌي اردو 中文 �";
+	const raw = workspaceSnapshot(ws);
+	const encoded = Buffer.from(raw);
+	assert.deepEqual(readBackupBytes(encoded), ws);
+	assert.deepEqual(
+		readBackupBytes(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), encoded])),
+		ws,
+	);
+	const [prefix, suffix] = raw.split(ws.notes.rag);
+	for (const malformed of [
+		[0xc3, 0x28],
+		[0xed, 0xa0, 0x80],
+		[0xff],
+		[0xe2, 0x82],
+	]) {
+		const bad = Buffer.concat([
+			Buffer.from(prefix),
+			Buffer.from(malformed),
+			Buffer.from(suffix),
+		]);
+		assert.throws(() => readBackupBytes(bad), /Invalid UTF-8/);
+	}
+	assert.throws(
+		() => readBackupBytes(new Uint8Array(MAX_BACKUP_BYTES + 1)),
+		/larger than 5 MiB/,
+	);
+	assert.throws(
+		() => readBackupBytes(Buffer.from("{")),
+		/Invalid OpenResearch/,
+	);
+});
+
+test("large snapshots omit formatting only when it would exceed the merge limit", () => {
+	const ws = initialWorkspace();
+	ws.notes.rag = "";
+	const baseBytes = Buffer.byteLength(JSON.stringify(ws));
+	const available = MAX_BACKUP_BYTES - baseBytes;
+	ws.notes.rag =
+		"研".repeat(Math.floor(available / 3)) + "x".repeat(available % 3);
+	assert.ok(Buffer.byteLength(JSON.stringify(ws, null, 2)) > MAX_BACKUP_BYTES);
+	const snapshot = workspaceSnapshot(ws);
+	assert.equal(Buffer.byteLength(snapshot), MAX_BACKUP_BYTES);
+	assert.deepEqual(readBackup(snapshot), ws);
+	ws.notes.rag += "x";
+	const archive = workspaceSnapshot(ws);
+	assert.ok(Buffer.byteLength(archive) > MAX_BACKUP_BYTES);
+	assert.deepEqual(readWorkspace(archive), ws);
+	assert.throws(() => readBackup(archive), /larger than 5 MiB/);
+});
+
+test("Crossref rejects damaged UTF-8 but preserves valid multilingual metadata", async (t) => {
+	const body = JSON.stringify({
+		message: { ...entry, title: ["研究 � café"] },
+	});
+	const bytes = new TextEncoder().encode(body);
+	const offset = bytes.indexOf(0xef);
+	assert.ok(offset > 0);
+	const damaged = bytes.slice();
+	damaged[offset + 1] = 0x20;
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(damaged),
+	);
+	await assert.rejects(lookup(entry.DOI), /invalid UTF-8/i);
+	mock.mock.mockImplementation(
+		async () => new Response(bytes.slice(0, offset + 1)),
+	);
+	await assert.rejects(lookup(entry.DOI), /invalid UTF-8/i);
+	mock.mock.mockImplementation(
+		async () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(bytes.slice(0, offset + 1));
+						controller.enqueue(bytes.slice(offset + 1));
+						controller.close();
+					},
+				}),
+			),
+	);
+	assert.equal((await lookup(entry.DOI))[0].title, "研究 � café");
 });

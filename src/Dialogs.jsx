@@ -1,8 +1,13 @@
-/** @import {DialogProps,Paper} from "./types" */
+/** @import {DialogProps,Paper,Workspace} from "./types" */
 import { useEffect, useRef, useState } from "react";
 import { Search, X, BookOpen, Library } from "lucide-react";
 import { lookup } from "./crossref.js";
-import { search } from "./workspace.js";
+import {
+	search,
+	readBackupBytes,
+	mergeWorkspace,
+	MAX_BACKUP_BYTES,
+} from "./workspace.js";
 
 /** @param {DialogProps} props */
 export function WorkspaceDialog({
@@ -46,6 +51,9 @@ export function WorkspaceDialog({
 				<CommandPalette {...{ selected, catalog, nav, openPaper }} />
 			)}
 			{title === "Import paper" && <ImportPaper onImport={onImport} />}
+			{title === "Merge workspace" && (
+				<MergeWorkspace {...{ ws, update, close }} />
+			)}
 			{title === "Add collection" && (
 				<AddCollection {...{ ws, update, close }} />
 			)}
@@ -260,5 +268,91 @@ function ImportPaper({ onImport }) {
 				</button>
 			))}
 		</form>
+	);
+}
+
+/** @param {Pick<DialogProps,"ws"|"update"|"close">} props */
+function MergeWorkspace({ ws, update, close }) {
+	const [backup, setBackup] = useState(/** @type {Workspace|null} */ (null));
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	/** @param {React.ChangeEvent<HTMLInputElement>} event */
+	async function choose(event) {
+		const file = event.target.files?.[0];
+		setBackup(null);
+		setError("");
+		if (!file) return;
+		if (file.size > MAX_BACKUP_BYTES) {
+			setError("Workspace backup is larger than 5 MiB.");
+			return;
+		}
+		setBusy(true);
+		try {
+			setBackup(readBackupBytes(await file.arrayBuffer()));
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : "Cannot read workspace backup.",
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+	const preview = backup ? mergeWorkspace(ws, backup) : null;
+	const hasChanges =
+		preview &&
+		preview.summary.addedBookmarks +
+			preview.summary.addedImports +
+			preview.summary.addedNotes +
+			preview.summary.addedCollections +
+			preview.summary.addedMemberships >
+			0;
+	return (
+		<div className="instructions">
+			<p>
+				Choose your exported OpenResearch JSON file. Nothing is uploaded.
+				Existing notes and paper details stay unchanged; only missing records
+				are added.
+			</p>
+			<label>
+				Workspace JSON file
+				<input
+					type="file"
+					accept=".json,application/json"
+					disabled={busy}
+					onChange={choose}
+				/>
+			</label>
+			{error && <p role="alert">{error}</p>}
+			{busy && <p role="status">Reading backup…</p>}
+			{preview && (
+				<>
+					<p role="status">
+						Add {preview.summary.addedBookmarks} bookmarks,{" "}
+						{preview.summary.addedImports} imported papers,{" "}
+						{preview.summary.addedNotes} notes,{" "}
+						{preview.summary.addedCollections} collections and{" "}
+						{preview.summary.addedMemberships} memberships. Conflicting current
+						notes kept: {preview.summary.noteConflicts}.
+					</p>
+					<p>
+						Review the backup before merging. Export your current workspace
+						first if you need a separate copy. The original backup file remains
+						unchanged.
+					</p>
+					<button
+						type="button"
+						className="hero-btn"
+						disabled={!hasChanges}
+						onClick={() => {
+							if (!backup || !hasChanges) return;
+							update(mergeWorkspace(ws, backup).ws);
+							close();
+						}}
+					>
+						Apply merge
+					</button>
+				</>
+			)}
+		</div>
 	);
 }

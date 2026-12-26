@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 
 const first = "AIOS: LLM Agent Operating System";
@@ -217,9 +218,20 @@ test("storage write failures and competing tabs do not silently lose notes", asy
 	const other = await context.newPage();
 	await other.goto("./");
 	await button(other, first).click();
+	await page.evaluate(() => localStorage.setItem("unrelated-setting", "1"));
+	await expect(other.getByRole("alert")).toHaveCount(0);
 	await notes(page).fill("first writer");
+	// The warning appears before any stale-tab edit or storage write.
+	await expect(other.getByRole("alert")).toContainText("another tab");
+	await expect(other.getByRole("alert")).toContainText("Export");
 	await notes(other).fill("second writer");
 	await expect(other.getByRole("alert")).toContainText("another tab");
+	await nav(other, "Library").click();
+	const pending = other.waitForEvent("download");
+	await button(other, "Export workspace").click();
+	const download = await pending;
+	const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
+	expect(snapshot.notes.aios).toBe("second writer");
 	await page.reload();
 	await nav(page, "Reader").click();
 	await expect(notes(page)).toHaveValue("first writer");
@@ -253,4 +265,243 @@ test("mobile navigation, search and reading fit a narrow screen", async ({
 	await page.getByRole("textbox", { name: "Search papers" }).fill("RAG");
 	await button(page, "Clear search").click();
 	await expect(page.getByRole("article")).toHaveCount(6);
+});
+
+test("export includes current notes even when browser storage cannot save", async ({
+	page,
+}) => {
+	await page.evaluate(() =>
+		localStorage.setItem("openresearch.workspace.v1", "{bad"),
+	);
+	await page.reload();
+	await button(page, first).click();
+	await notes(page).fill("Keep this unsaved research note");
+	await nav(page, "Library").click();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export workspace").click();
+	const download = await pending;
+	expect(download.suggestedFilename()).toBe("openresearch-workspace.json");
+	const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
+	expect(snapshot.notes.aios).toBe("Keep this unsaved research note");
+	expect(snapshot.saved).toContain("lsfs");
+	expect(snapshot.collections).toHaveLength(3);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe("{bad");
+});
+
+test("backup merge previews locally, preserves current notes and persists only after apply", async ({
+	page,
+}) => {
+	const current = {
+		saved: ["lsfs"],
+		imports: [],
+		notes: { aios: "current note" },
+		lastRead: "aios",
+		collections: [{ name: "Existing", ids: ["lsfs"] }],
+	};
+	await page.evaluate(
+		(ws) =>
+			localStorage.setItem("openresearch.workspace.v1", JSON.stringify(ws)),
+		current,
+	);
+	await page.reload();
+	await nav(page, "Library").click();
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { aios: "older conflict", rag: "recovered note" },
+		lastRead: "rag",
+		collections: [{ name: "Existing", ids: ["rag"] }],
+	};
+	const choose = (content) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(content),
+		});
+	await button(page, "Merge workspace").click();
+	await choose("{");
+	await expect(page.getByRole("alert")).toContainText("Invalid OpenResearch");
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+	await choose(JSON.stringify(backup));
+	await expect(page.getByRole("status")).toContainText(
+		"Conflicting current notes kept: 1",
+	);
+	await button(page, "Close dialog").click();
+	expect(
+		await page.evaluate(() =>
+			JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+		),
+	).toEqual(current);
+	await button(page, "Merge workspace").click();
+	await choose(JSON.stringify(backup));
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = await page.evaluate(() =>
+		JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+	);
+	expect(merged.notes).toEqual({ aios: "current note", rag: "recovered note" });
+	expect(merged.saved).toEqual(["lsfs", "rag"]);
+	expect(merged.collections).toEqual([
+		{ name: "Existing", ids: ["lsfs", "rag"] },
+	]);
+	expect(merged.lastRead).toBe("aios");
+});
+
+test("backup merge rejects corrupt UTF-8 without changing notes and accepts valid multilingual text", async ({
+	page,
+}) => {
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { rag: "اردو 中文 �" },
+		lastRead: "rag",
+		collections: [],
+	};
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	await button(page, "Merge workspace").click();
+	const choose = (buffer) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer,
+		});
+	// A malformed UTF-8 sequence inside an otherwise valid JSON string.
+	const [prefix, suffix] = JSON.stringify(backup).split(backup.notes.rag);
+	const bad = Buffer.concat([
+		Buffer.from(prefix),
+		Buffer.from([0xc3, 0x28]),
+		Buffer.from(suffix),
+	]);
+	await choose(bad);
+	await expect(page.getByRole("alert")).toContainText("Invalid UTF-8");
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+	expect(await stored()).toBe(before);
+	// A literal replacement character is valid data and must not be rejected.
+	await choose(Buffer.from(JSON.stringify(backup)));
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	expect(JSON.parse(await stored()).notes.rag).toBe(backup.notes.rag);
+});
+
+test("large multilingual exports stay complete and warn if the merge limit is exceeded", async ({
+	page,
+}) => {
+	const seed = async (extra) => {
+		await page.evaluate((extra) => {
+			const ws = {
+				saved: ["rag"],
+				imports: [],
+				notes: { rag: "" },
+				lastRead: "rag",
+				collections: [{ name: "Research", ids: ["rag"] }],
+			};
+			const space =
+				5 * 1024 * 1024 -
+				new TextEncoder().encode(JSON.stringify(ws)).byteLength;
+			ws.notes.rag =
+				"研".repeat(Math.floor(space / 3)) + "x".repeat((space % 3) + extra);
+			localStorage.setItem("openresearch.workspace.v1", JSON.stringify(ws));
+		}, extra);
+		await page.reload();
+		await nav(page, "Library").click();
+	};
+	const download = async () => {
+		const pending = page.waitForEvent("download");
+		await button(page, "Export workspace").click();
+		return readFile(await (await pending).path());
+	};
+	await seed(0);
+	const data = await download();
+	expect(data.byteLength).toBe(5 * 1024 * 1024);
+	expect(JSON.parse(data.toString("utf8")).notes.rag).toBe(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	);
+	await page.evaluate(() =>
+		localStorage.removeItem("openresearch.workspace.v1"),
+	);
+	await page.reload();
+	await nav(page, "Library").click();
+	await button(page, "Merge workspace").click();
+	await page.getByLabel("Workspace JSON file").setInputFiles({
+		name: "backup.json",
+		mimeType: "application/json",
+		buffer: data,
+	});
+	await expect(page.getByRole("dialog").getByRole("status")).toContainText(
+		"1 notes",
+	);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	expect(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	).toBe(JSON.parse(data.toString("utf8")).notes.rag);
+	await seed(9);
+	const archive = await download();
+	expect(archive.byteLength).toBeGreaterThan(5 * 1024 * 1024);
+	expect(JSON.parse(archive.toString("utf8")).notes.rag).toBe(
+		await page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1")).notes.rag,
+		),
+	);
+	await expect(page.getByRole("status")).toContainText("too large to merge");
+	await button(page, "Merge workspace").click();
+	await page.getByLabel("Workspace JSON file").setInputFiles({
+		name: "archive.json",
+		mimeType: "application/json",
+		buffer: archive,
+	});
+	await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+		"larger than 5 MiB",
+	);
+	await expect(button(page, "Apply merge")).toHaveCount(0);
+});
+
+test("Crossref refuses damaged metadata before importing and allows retry", async ({
+	page,
+}) => {
+	const good = Buffer.from(
+		JSON.stringify({
+			message: { DOI: "10.1234/test", title: ["研究 � café"] },
+		}),
+	);
+	const offset = good.indexOf(Buffer.from("�"));
+	const damaged = Buffer.from(good);
+	damaged[offset + 1] = 0x20;
+	let requests = 0;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			contentType: "application/json",
+			body: ++requests === 1 ? damaged : good,
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("10.1234/test");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText("Invalid UTF-8");
+	await expect(page.getByRole("button", { name: /研究/ })).toHaveCount(0);
+	await button(page, "Search Crossref").click();
+	await button(page, /^研究 � café/).click();
+	await expect(
+		page.getByRole("heading", { name: "研究 � café" }),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Reader").click();
+	await expect(
+		page.getByRole("heading", { name: "研究 � café" }),
+	).toBeVisible();
 });

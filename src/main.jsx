@@ -40,17 +40,46 @@ function loadWorkspace() {
 		};
 	}
 }
+const conflictWarning =
+	"The workspace changed in another tab. Export your current workspace from Library before reloading. This tab is no longer saving.";
+
 function useWorkspace() {
 	const [state, setState] = useState(loadWorkspace);
 	const snapshot = useRef(state.raw);
+	const warning = useRef(state.error);
+	useEffect(() => {
+		/** @param {StorageEvent} event */
+		function storageChanged(event) {
+			if (snapshot.current === undefined) return;
+			if (event.key !== storageKey && event.key !== null) return;
+			try {
+				if (
+					event.storageArea !== localStorage ||
+					localStorage.getItem(storageKey) === snapshot.current
+				)
+					return;
+			} catch {
+				// If storage became inaccessible, the next attempted save handles it.
+				return;
+			}
+			snapshot.current = undefined;
+			warning.current = conflictWarning;
+			setState((previous) => ({
+				...previous,
+				error: conflictWarning,
+				raw: undefined,
+			}));
+		}
+		window.addEventListener("storage", storageChanged);
+		return () => window.removeEventListener("storage", storageChanged);
+	}, []);
 	/** @param {Workspace} ws */
 	function update(ws) {
-		let error = state.error;
+		let error = warning.current;
 		if (snapshot.current !== undefined) {
 			try {
 				if (localStorage.getItem(storageKey) !== snapshot.current) {
-					error =
-						"The workspace changed in another tab. Copy any new notes before reloading. This tab is no longer saving.";
+					error = conflictWarning;
 					snapshot.current = undefined;
 				} else {
 					const raw = JSON.stringify(ws);
@@ -63,6 +92,7 @@ function useWorkspace() {
 					"Could not save to this browser. Copy your notes before closing this tab.";
 			}
 		}
+		warning.current = error;
 		setState({ ws, error, raw: snapshot.current });
 	}
 	return { ws: state.ws, error: state.error, update };
