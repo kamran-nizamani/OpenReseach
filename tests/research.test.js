@@ -93,6 +93,40 @@ test("normalize DOI URLs, reject unrelated URLs and invalid identifiers", () => 
 	])
 		assert.equal(doiFrom(id), null);
 });
+test("malformed DOI code points cannot alias different browser links", async (t) => {
+	const malformed = [
+		"10.1234/sample\u0000",
+		"10.1234/a\u0001b",
+		"10.1234/a\ud800",
+		"10.1234/a\udc00",
+	];
+	const mock = t.mock.method(globalThis, "fetch", async () =>
+		Response.json({ message: entry }),
+	);
+	for (const doi of malformed) {
+		assert.equal(doiFrom(doi), null);
+		assert.equal(fromCrossref({ ...entry, DOI: doi }), null);
+		await assert.rejects(lookup(doi), /enter a DOI/i);
+		const ws = initialWorkspace();
+		const paper = {
+			...fromCrossref(entry),
+			id: doi,
+			doi,
+			source: `https://doi.org/${doi}`,
+		};
+		assert.throws(
+			() => readBackup(workspaceSnapshot(importPaper(ws, paper))),
+			/invalid/i,
+		);
+	}
+	assert.equal(mock.mock.callCount(), 0);
+	assert.equal(doiFrom("10.1234/研究😀"), "10.1234/研究😀");
+	assert.equal(
+		fromCrossref({ ...entry, DOI: "10.1234/研究😀" }).doi,
+		"10.1234/研究😀",
+	);
+});
+
 test("import normalizes metadata, preserves zero counts and deduplicates by DOI", () => {
 	const p = fromCrossref(entry);
 	assert.equal(p.source, "https://doi.org/10.1234/example.1");

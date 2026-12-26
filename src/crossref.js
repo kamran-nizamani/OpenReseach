@@ -10,6 +10,9 @@ export function doiFrom(value) {
 		.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/, "");
 	if (
 		!/^10\.\d{4,9}\/[^\s<>"?#\\%]+$/u.test(doi) ||
+		// Control and unpaired surrogate code points can be removed or replaced
+		// when the DOI becomes a browser URL, changing its identity.
+		/[\p{Cc}\p{Cs}]/u.test(doi) ||
 		doi.split("/").some((part) => part === "." || part === "..")
 	)
 		return null;
