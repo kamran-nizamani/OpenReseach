@@ -113,14 +113,26 @@ export function Reader({
 						</div>
 						<div>
 							<div className="summary-title">
-								<b>{p.doi === p.id ? "Abstract" : "Research brief"}</b>
+								<b>
+									{p.type === "Manual arXiv"
+										? "Reference"
+										: p.doi === p.id
+											? "Abstract"
+											: "Research brief"}
+								</b>
 								<span>
-									{p.doi === p.id ? "Crossref metadata" : "Curated summary"}
+									{p.type === "Manual arXiv"
+										? "Manually entered metadata"
+										: p.doi === p.id
+											? "Crossref metadata"
+											: "Curated summary"}
 								</span>
 							</div>
 							<p>
 								{p.abstract ||
-									"Crossref has no abstract for this paper. Check the linked publication."}
+									(p.type === "Manual arXiv"
+										? "No abstract was imported. Check the linked arXiv paper."
+										: "Crossref has no abstract for this paper. Check the linked publication.")}
 							</p>
 							<div className="brief-stats">
 								{p.citations != null && (
