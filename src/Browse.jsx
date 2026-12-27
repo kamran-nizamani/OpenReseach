@@ -1,5 +1,6 @@
 /** @import {BrowseProps,Filters,Paper,Navigate,Update} from "./types" */
 import { useState } from "react";
+import { literatureCsv } from "./literature-csv.js";
 import {
 	Search,
 	Sparkles,
@@ -315,15 +316,12 @@ export function LibraryView({
 	const list = group ? saved.filter((p) => group.ids.includes(p.id)) : saved;
 	const [organize, setOrganize] = useState("");
 	const [archiveOnly, setArchiveOnly] = useState(false);
-	function exportWorkspace() {
-		const blob = new Blob([workspaceSnapshot(ws)], {
-			type: "application/json",
-		});
-		setArchiveOnly(blob.size > MAX_BACKUP_BYTES);
+	/** @param {Blob} blob @param {string} filename */
+	function downloadLocal(blob, filename) {
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
 		link.href = url;
-		link.download = "openresearch-workspace.json";
+		link.download = filename;
 		document.body.appendChild(link);
 		try {
 			link.click();
@@ -332,6 +330,33 @@ export function LibraryView({
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		}
 	}
+	function exportWorkspace() {
+		const blob = new Blob([workspaceSnapshot(ws)], {
+			type: "application/json",
+		});
+		setArchiveOnly(blob.size > MAX_BACKUP_BYTES);
+		downloadLocal(blob, "openresearch-workspace.json");
+	}
+	function exportPapers() {
+		const blob = new Blob([literatureCsv(list)], {
+			type: "text/csv;charset=utf-8",
+		});
+		downloadLocal(
+			blob,
+			group ? "openresearch-collection.csv" : "openresearch-library.csv",
+		);
+	}
+	const exportPapersButton = (
+		<button
+			type="button"
+			className="ghost-btn"
+			disabled={!list.length}
+			onClick={exportPapers}
+			title="Download the currently displayed paper metadata without private notes"
+		>
+			<Download size={16} /> Export papers CSV
+		</button>
+	);
 	function removeGroup() {
 		if (
 			!window.confirm("Delete this collection? Papers and notes will be kept.")
@@ -361,11 +386,15 @@ export function LibraryView({
 					)}
 				</div>
 				{group ? (
-					<button type="button" className="header-btn" onClick={removeGroup}>
-						<Trash2 size={16} /> Delete collection
-					</button>
+					<div className="library-actions">
+						{exportPapersButton}
+						<button type="button" className="header-btn" onClick={removeGroup}>
+							<Trash2 size={16} /> Delete collection
+						</button>
+					</div>
 				) : (
 					<div className="library-actions">
+						{exportPapersButton}
 						<button
 							type="button"
 							className="ghost-btn"
