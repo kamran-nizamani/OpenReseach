@@ -1,4 +1,5 @@
 /** @import {Paper,Workspace} from "./types" */
+import { validManualArxiv } from "./arxiv.js";
 import { doiFrom } from "./crossref.js";
 import { papers } from "./papers.js";
 
@@ -24,24 +25,25 @@ function validImport(p) {
 	return (
 		p &&
 		typeof p.id === "string" &&
-		doiFrom(p.id) === p.id &&
-		p.doi === p.id &&
-		p.source === `https://doi.org/${p.id}` &&
-		p.type === "Imported" &&
 		[p.problem, p.question, p.approach, p.finding].every(
 			(x) => x === undefined,
 		) &&
 		Array.isArray(p.tags) &&
 		p.tags.length === 0 &&
-		[p.title, p.authors, p.abstract, p.venue].every(
-			(x) => typeof x === "string" && x.length <= 8000,
-		) &&
-		p.title.trim() &&
-		(p.year === null || Number.isInteger(p.year)) &&
-		(p.citations === null ||
-			(typeof p.citations === "number" &&
-				Number.isSafeInteger(p.citations) &&
-				p.citations >= 0))
+		(validManualArxiv(p) ||
+			(doiFrom(p.id) === p.id &&
+				p.doi === p.id &&
+				p.source === `https://doi.org/${p.id}` &&
+				p.type === "Imported" &&
+				[p.title, p.authors, p.abstract, p.venue].every(
+					(x) => typeof x === "string" && x.length <= 8000,
+				) &&
+				p.title.trim() &&
+				(p.year === null || Number.isInteger(p.year)) &&
+				(p.citations === null ||
+					(typeof p.citations === "number" &&
+						Number.isSafeInteger(p.citations) &&
+						p.citations >= 0))))
 	);
 }
 /** @param {string[]} ids @param {Set<string>} known */
@@ -172,6 +174,7 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 			paper.year,
 			paper.abstract,
 			paper.doi,
+			paper.type === "Manual arXiv" ? paper.id : "",
 			paper.type,
 			paper.question,
 		]
