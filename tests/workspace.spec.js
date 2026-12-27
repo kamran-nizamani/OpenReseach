@@ -646,3 +646,52 @@ test("literature CSV exports only saved metadata in the current scope without mo
 		),
 	).toBe(original);
 });
+
+test("manual arXiv references preserve versions and notes without network lookup", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	const save = async (id, title) => {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click({ timeout: 3000 });
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	};
+	await save("https://arxiv.org/pdf/2609.28586v1.pdf", "Version one fixture");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v1",
+	);
+	await notes(page).fill("First version note");
+	await save("arXiv:2609.28586v2", "Version two fixture");
+	await expect(notes(page)).toHaveValue("");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v2",
+	);
+	await save("2609.28586v1", "Do not overwrite title");
+	await expect(notes(page)).toHaveValue("First version note");
+	await expect(
+		page.getByRole("heading", { name: "Version one fixture" }),
+	).toBeVisible();
+	await save("2609.28586", "Unversioned fixture");
+	await expect(
+		page.getByText("arXiv (latest, not pinned)").first(),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Version one fixture/)).toBeVisible();
+	await expect(button(page, /^Version two fixture/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain("https://arxiv.org/abs/2609.28586v1");
+	expect(csv).toContain("https://arxiv.org/abs/2609.28586v2");
+	expect(csv).not.toContain("First version note");
+	expect(requests).toEqual([]);
+});
