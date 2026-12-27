@@ -580,3 +580,69 @@ test("backup with duplicate curated DOI is rejected before merge", async ({
 		),
 	).toBe(current);
 });
+
+test("literature CSV exports only saved metadata in the current scope without modifying notes", async ({
+	page,
+}) => {
+	const doi = "10.1234/csv-fixture";
+	const workspace = {
+		saved: ["lsfs", "arena", doi],
+		imports: [
+			{
+				id: doi,
+				doi,
+				source: `https://doi.org/${doi}`,
+				title: '  =1+2, "研究"',
+				authors: "Kamran Test",
+				year: null,
+				venue: "Example venue",
+				abstract: "PRIVATE ABSTRACT NOT EXPORTED",
+				citations: 0,
+				type: "Imported",
+				tags: [],
+			},
+		],
+		notes: { lsfs: "PRIVATE NOTE NOT EXPORTED" },
+		lastRead: "lsfs",
+		collections: [
+			{ name: "Literature review", ids: ["lsfs", doi] },
+			{ name: "Empty research", ids: [] },
+		],
+	};
+	const original = JSON.stringify(workspace);
+	await page.evaluate((value) => {
+		localStorage.setItem("openresearch.workspace.v1", value);
+	}, original);
+	await page.reload();
+	await nav(page, "Library").click();
+	const networkRequests = [];
+	page.on("request", (request) => {
+		if (/^https?:/.test(request.url())) networkRequests.push(request.url());
+	});
+	const csv = async (filename) => {
+		const pending = page.waitForEvent("download");
+		await button(page, "Export papers CSV").click({ timeout: 3000 });
+		const file = await pending;
+		expect(file.suggestedFilename()).toBe(filename);
+		return readFile(await file.path(), "utf8");
+	};
+	const all = await csv("openresearch-library.csv");
+	expect(all).toContain("Windows Agent Arena");
+	expect(all).toContain("From Commands to Prompts");
+	expect(all).toContain('"' + "'  =1+2, " + '""研究"""');
+	expect(all).not.toContain("PRIVATE NOTE");
+	expect(all).not.toContain("PRIVATE ABSTRACT");
+	await button(page, "Literature review").click();
+	const selected = await csv("openresearch-collection.csv");
+	expect(selected).toContain("From Commands to Prompts");
+	expect(selected).toContain(doi);
+	expect(selected).not.toContain("Windows Agent Arena");
+	await button(page, "Empty research").click();
+	await expect(button(page, "Export papers CSV")).toBeDisabled();
+	expect(networkRequests).toEqual([]);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe(original);
+});
