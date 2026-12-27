@@ -16,6 +16,7 @@ import {
 	MAX_BACKUP_BYTES,
 } from "../src/workspace.js";
 import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
+import { arxivId, manualArxiv } from "../src/arxiv.js";
 
 const entry = {
 	DOI: "10.1234/Example.1",
@@ -436,4 +437,99 @@ test("literature CSV preserves metadata and defends against spreadsheet formula 
 		);
 	}
 	assert.equal(paper.title, '  =1+2, "研究"');
+});
+
+test("manual modern arXiv identifiers normalize exact versions without spoofing", () => {
+	for (const value of [
+		"2609.28586v2",
+		"arXiv:2609.28586v2",
+		"https://arxiv.org/abs/2609.28586v2",
+		"https://arxiv.org/pdf/2609.28586v2.pdf",
+	])
+		assert.equal(arxivId(value), "2609.28586v2");
+	for (const value of [
+		"https://arxiv.org.evil/abs/2609.28586v2",
+		"https://arxiv.org/abs/2609.28586v2?x=1",
+		"https://arxiv.org/abs/2609.28586v2.pdf",
+		"https://arxiv.org/pdf/../2609.28586v2",
+		"https://arxiv.org@evil/abs/2609.28586v2",
+		"2600.28586",
+		"2613.28586",
+		"2609.28586v0",
+		"2609.28586v01",
+		"2609.28586v 1",
+		"hep-th/9901001",
+		"2609.28586\u0000",
+	])
+		assert.equal(arxivId(value), null, value);
+	assert.throws(() => manualArxiv("2609.28586v2", "", "", ""));
+	assert.throws(() => manualArxiv("2609.28586v2", "Fixture", "", "26"));
+	assert.equal(
+		manualArxiv("2403.16971", "Do not duplicate", "", "").id,
+		"aios",
+	);
+});
+
+test("manual arXiv versions and DOI records roundtrip and merge without replacing existing notes", () => {
+	const first = manualArxiv("2609.28586v1", "First", "A. Example", "2026");
+	const second = manualArxiv("2609.28586v2", "Second", "", "");
+	const latest = manualArxiv("2609.28586", "Latest", "", "");
+	let ws = importPaper(initialWorkspace(), first);
+	ws.notes[first.id] = "Existing note";
+	ws = importPaper(
+		ws,
+		manualArxiv("https://arxiv.org/pdf/2609.28586v1.pdf", "Changed", "", ""),
+	);
+	assert.equal(ws.imports.length, 1);
+	assert.equal(ws.imports[0].title, "First");
+	const incoming = importPaper(
+		importPaper(importPaper(initialWorkspace(), second), latest),
+		fromCrossref(entry),
+	);
+	const result = mergeWorkspace(ws, readBackup(workspaceSnapshot(incoming))).ws;
+	assert.equal(result.imports.length, 4);
+	assert.equal(result.notes[first.id], "Existing note");
+	const saved = readBackup(workspaceSnapshot(result));
+	assert.equal(
+		saved.imports.find((p) => p.id === second.id).source,
+		"https://arxiv.org/abs/2609.28586v2",
+	);
+	assert.deepEqual(
+		search(result.imports, "2609.28586v2").map((p) => p.id),
+		[second.id],
+	);
+	assert.match(citation(second), /2609\.28586v2$/);
+	assert.match(citation(latest), /latest, not pinned/);
+	for (const patch of [
+		{ source: "https://arxiv.org/abs/2609.28586v1" },
+		{ venue: "arXiv (latest, not pinned)" },
+		{ doi: "10.1234/fake" },
+		{ citations: 1 },
+		{ abstract: "invented" },
+		{ year: 0 },
+		{ finding: "invented" },
+	]) {
+		assert.throws(
+			() =>
+				readBackup(
+					JSON.stringify({
+						...incoming,
+						imports: incoming.imports.map((p) =>
+							p.id === second.id ? { ...p, ...patch } : p,
+						),
+					}),
+				),
+			/Invalid OpenResearch/,
+		);
+	}
+	const curatedDuplicate = {
+		...latest,
+		id: "arxiv:2403.16971",
+		source: "https://arxiv.org/abs/2403.16971",
+	};
+	assert.throws(() =>
+		readBackup(
+			JSON.stringify(importPaper(initialWorkspace(), curatedDuplicate)),
+		),
+	);
 });
