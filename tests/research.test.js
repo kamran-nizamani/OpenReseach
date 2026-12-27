@@ -390,3 +390,50 @@ test("Crossref rejects damaged UTF-8 but preserves valid multilingual metadata",
 	);
 	assert.equal((await lookup(entry.DOI))[0].title, "研究 � café");
 });
+
+test("literature CSV preserves metadata and defends against spreadsheet formula prefixes", async () => {
+	const { literatureCsv } = await import("../src/literature-csv.js");
+	const paper = {
+		id: "10.1234/demo",
+		title: '  =1+2, "研究"',
+		authors: "Author A, Author B",
+		year: null,
+		venue: "Line 1\nLine 2",
+		doi: "10.1234/demo",
+		source: "https://doi.org/10.1234/demo",
+		type: "Imported",
+		citations: 0,
+		abstract: "private abstract",
+		tags: [],
+	};
+	const header =
+		'\uFEFF"Title","Authors","Year","Venue","DOI","Source URL","Type","Recorded citations"\r\n';
+	assert.equal(literatureCsv([]), header);
+	assert.equal(
+		literatureCsv([paper]),
+		header +
+			'"\'  =1+2, ""研究""","Author A, Author B","","Line 1\nLine 2","10.1234/demo","https://doi.org/10.1234/demo","Imported","0"\r\n',
+	);
+	for (const value of [
+		"=1+2",
+		"+3",
+		"-4",
+		"@x",
+		"\ttext",
+		"  \ttext",
+		"\rtext",
+		"\ntext",
+		" ＝2",
+		"＋a",
+		"－b",
+		"＠c",
+		"\u0000=1",
+	]) {
+		assert.ok(
+			literatureCsv([{ ...paper, title: value }]).startsWith(
+				header + "\"'" + value + '"',
+			),
+		);
+	}
+	assert.equal(paper.title, '  =1+2, "研究"');
+});
