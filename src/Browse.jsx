@@ -167,7 +167,7 @@ export function Discover({
 							"Research",
 							"Benchmark",
 							"Framework",
-							...(ws.imports.length ? ["Imported"] : []),
+							...new Set(ws.imports.map((paper) => paper.type)),
 						].map((x) => (
 							<button
 								type="button"
@@ -205,7 +205,7 @@ export function Discover({
 			) : (
 				<Empty
 					title="No papers found"
-					text="Try another topic or use Import to search Crossref."
+					text="Try another topic or use Import to add a reference."
 				/>
 			)}
 		</section>
@@ -292,7 +292,15 @@ function PaperCard({
 				))}
 			</div>
 			<div className="paper-foot">
-				{score || <span>{p.type === "Imported" ? "Crossref" : "Curated"}</span>}
+				{score || (
+					<span>
+						{p.type === "Imported"
+							? "Crossref"
+							: p.type === "Manual arXiv"
+								? "Manual arXiv"
+								: "Curated"}
+					</span>
+				)}
 				{compareButton}
 			</div>
 		</article>
@@ -455,6 +463,7 @@ export function LibraryView({
 									<b>{p.title}</b>
 									<span>
 										{p.authors} · {p.year ?? "n.d."}
+										{p.type === "Manual arXiv" && ` · ${p.venue}`}
 									</span>
 								</button>
 								<button
