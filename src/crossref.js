@@ -21,13 +21,16 @@ export function doiFrom(value) {
 
 /** @param {unknown} value @param {number} limit */
 function plain(value, limit) {
-	return typeof value === "string"
-		? value
-				.slice(0, limit)
-				.replace(/<[^>]*>/g, " ")
-				.replace(/\s+/g, " ")
-				.trim()
-		: "";
+	if (typeof value !== "string") return "";
+	// Keep the existing UTF-16 length cap without splitting a valid surrogate
+	// pair when a supplementary character crosses the truncation boundary.
+	const boundary = value.codePointAt(limit - 1);
+	const end = boundary !== undefined && boundary > 0xffff ? limit - 1 : limit;
+	return value
+		.slice(0, end)
+		.replace(/<[^>]*>/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 /** @param {CrossrefRecord} record @returns {Paper|null} */
