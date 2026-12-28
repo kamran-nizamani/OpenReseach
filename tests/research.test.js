@@ -612,3 +612,26 @@ test("local identifier search returns exact version and DOI identities, not subs
 	assert.deepEqual(search([first, tenth], "2609.28586"), []);
 	assert.deepEqual(search(catalog, "10.1234/example"), []);
 });
+
+test("Crossref metadata caps never split a supplementary Unicode character", () => {
+	const boundary = (limit) => `${"x".repeat(limit - 1)}🧾tail`;
+	const paper = fromCrossref({
+		...entry,
+		title: [boundary(500)],
+		author: [{ name: boundary(100) }, { given: boundary(50), family: "Name" }],
+		"container-title": [boundary(180)],
+		abstract: boundary(8000),
+	});
+	assert.equal(paper.title, "x".repeat(499));
+	assert.equal(paper.authors, `${"x".repeat(99)}, ${"x".repeat(49)} Name`);
+	assert.equal(paper.venue, "x".repeat(179));
+	assert.equal(paper.abstract, "x".repeat(7999));
+	assert.equal(JSON.stringify(paper).includes("\\ud83e"), false);
+	const fits = fromCrossref({ ...entry, title: [`${"x".repeat(498)}🧾tail`] });
+	assert.equal(fits.title, `${"x".repeat(498)}🧾`);
+	assert.equal(fits.title.length, 500);
+	const restored = readBackup(
+		workspaceSnapshot(importPaper(initialWorkspace(), fits)),
+	);
+	assert.equal(restored.imports[0].title, fits.title);
+});
