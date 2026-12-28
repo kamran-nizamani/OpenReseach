@@ -84,3 +84,5 @@ Before the first deployment, select **Settings → Pages → Build and deploymen
 DOI import rejects control characters and unpaired UTF-16 surrogates before a lookup or backup merge, preventing malformed identifiers from becoming different browser links. Valid multilingual DOI text is preserved.
 
 Workspace backup validation also refuses imported records whose DOI already belongs to a curated paper. The original backup is left intact; notes under conflicting IDs are not silently combined.
+
+Crossref metadata length caps preserve complete supplementary Unicode characters at the cutoff. A character that would cross the existing UTF-16 limit is omitted as a whole rather than stored as a broken surrogate or exported as a replacement character. This is not a general guarantee that external metadata is accurate.
