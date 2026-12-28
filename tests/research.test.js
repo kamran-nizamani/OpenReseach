@@ -577,3 +577,38 @@ test("legacy arXiv identities preserve archive, version and existing notes", () 
 	);
 	assert.match(citation(first), /https:\/\/arxiv\.org\/abs\/math\/0611800v2$/);
 });
+
+test("local identifier search returns exact version and DOI identities, not substrings", () => {
+	const first = manualArxiv("2609.28586v1", "First fixture", "", "");
+	const tenth = manualArxiv("2609.28586v10", "Tenth fixture", "", "");
+	const latest = manualArxiv("2609.28586", "Unpinned fixture", "", "");
+	const legacy = manualArxiv("math/0611800v2", "Legacy fixture", "", "");
+	const imported = fromCrossref(entry);
+	const catalog = [...papers, tenth, first, latest, legacy, imported];
+	for (const [query, id] of [
+		["2609.28586v1", first.id],
+		["https://arxiv.org/pdf/2609.28586v1.pdf", first.id],
+		[" arXiv:2609.28586v10 ", tenth.id],
+		["2609.28586", latest.id],
+		["https://arxiv.org/abs/math.CA/0611800v2", legacy.id],
+		["2403.16971", "aios"],
+		["https://arxiv.org/pdf/2403.16971.pdf", "aios"],
+		["https://doi.org/10.1234/Example.1", imported.id],
+		["DOI:10.18653/v1/2024.eacl-demo.16", "ragas"],
+	]) {
+		assert.deepEqual(
+			search(catalog, query).map((p) => p.id),
+			[id],
+			query,
+		);
+		assert.equal(search(catalog, query)[0].score, 100);
+	}
+	assert.deepEqual(search(catalog, "2609.28586v1", "Research"), []);
+	assert.deepEqual(
+		search(catalog, "2609.28586v1", "Manual arXiv", "Newest").map((p) => p.id),
+		[first.id],
+	);
+	assert.deepEqual(search([tenth], "2609.28586v1"), []);
+	assert.deepEqual(search([first, tenth], "2609.28586"), []);
+	assert.deepEqual(search(catalog, "10.1234/example"), []);
+});
