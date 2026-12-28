@@ -733,3 +733,46 @@ test("legacy arXiv IDs use one canonical version-specific record", async ({
 	expect(csv).not.toContain("Legacy version note");
 	expect(requests).toEqual([]);
 });
+
+test("exact local source search distinguishes arXiv v1 from v10 and accepts source links", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	for (const [id, title] of [
+		["2609.28586v1", "First exact fixture"],
+		["2609.28586v10", "Tenth exact fixture"],
+	]) {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click();
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	}
+	await nav(page, "Discover").click();
+	const search = page.getByRole("textbox", { name: "Search papers" });
+	await search.fill("2609.28586v1");
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await expect(page.getByRole("article")).toContainText("First exact fixture");
+	await search.fill("2609.28586");
+	await expect(page.getByText("No papers found")).toBeVisible();
+	await search.fill("https://doi.org/10.18653/v1/2024.eacl-demo.16");
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await expect(page.getByRole("article")).toContainText("RAGAS");
+	await button(page, "Search workspace").click();
+	await page
+		.getByRole("searchbox", { name: "Find paper" })
+		.fill("https://arxiv.org/pdf/2609.28586v1.pdf");
+	await page.keyboard.press("Enter");
+	await expect(
+		page.getByRole("heading", { name: "First exact fixture" }),
+	).toBeVisible();
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v1",
+	);
+	expect(requests).toEqual([]);
+});
