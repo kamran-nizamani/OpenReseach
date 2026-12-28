@@ -695,3 +695,41 @@ test("manual arXiv references preserve versions and notes without network lookup
 	expect(csv).not.toContain("First version note");
 	expect(requests).toEqual([]);
 });
+
+test("legacy arXiv IDs use one canonical version-specific record", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	const save = async (id, title) => {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click();
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	};
+	await save("https://arxiv.org/pdf/math.CA/0611800v2.pdf", "Legacy fixture");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/math/0611800v2",
+	);
+	await notes(page).fill("Legacy version note");
+	await save("math/0611800v2", "Duplicate alias");
+	await expect(notes(page)).toHaveValue("Legacy version note");
+	await expect(
+		page.getByRole("heading", { name: "Legacy fixture" }),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Legacy fixture/)).toHaveCount(1);
+	await expect(button(page, /^Duplicate alias/)).toHaveCount(0);
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain("https://arxiv.org/abs/math/0611800v2");
+	expect(csv).not.toContain("Legacy version note");
+	expect(requests).toEqual([]);
+});
