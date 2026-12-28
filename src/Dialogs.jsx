@@ -127,7 +127,7 @@ function CommandPalette({ selected, catalog, nav, openPaper }) {
 					value={query}
 					maxLength={300}
 					onChange={(e) => setQuery(e.target.value)}
-					placeholder="Search your research workspace…"
+					placeholder="Search papers, DOI or arXiv ID…"
 				/>
 				<kbd>ESC</kbd>
 			</div>
