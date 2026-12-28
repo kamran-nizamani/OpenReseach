@@ -776,3 +776,47 @@ test("exact local source search distinguishes arXiv v1 from v10 and accepts sour
 	);
 	expect(requests).toEqual([]);
 });
+
+test("Crossref long multilingual metadata stays valid through storage and CSV export", async ({
+	page,
+}) => {
+	const title = `سنڌي ${"x".repeat(494)}`;
+	const venue = `سنڌي ${"x".repeat(173)}🧾`;
+	const author = `Author ${"x".repeat(92)}`;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					DOI: "10.1234/unicode-boundary",
+					title: [`${title}🧾tail`],
+					author: [{ name: `${author}🧾tail` }],
+					"container-title": [`${venue}tail`],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page
+		.getByLabel("Title, author or DOI")
+		.fill("10.1234/unicode-boundary");
+	await button(page, "Search Crossref").click();
+	await button(page, /^سنڌي x/).click();
+	const stored = () =>
+		page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1"))
+					.imports[0],
+		);
+	expect((await stored()).title).toBe(title);
+	expect((await stored()).venue).toBe(venue);
+	expect((await stored()).authors).toBe(author);
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^سنڌي x/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain(title);
+	expect(csv).toContain(venue);
+	expect(csv.includes("\uFFFD")).toBe(false);
+});
