@@ -1,5 +1,5 @@
 /** @import {Paper,Workspace} from "./types" */
-import { validManualArxiv } from "./arxiv.js";
+import { arxivId, validManualArxiv } from "./arxiv.js";
 import { doiFrom } from "./crossref.js";
 import { papers } from "./papers.js";
 
@@ -160,12 +160,21 @@ export function citation(p) {
 }
 /** @param {Paper[]} catalog @param {string} query */
 export function search(catalog, query, type = "All", order = "Relevance") {
+	// A complete DOI or arXiv reference names one exact source identity.
+	// Do not fall back to substring matches: v1 is not v10 or latest.
+	const arxiv = arxivId(query);
+	const doi = doiFrom(query);
 	const terms = [
 		...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean)),
 	];
 	const result = [];
 	for (const paper of catalog) {
 		if (type !== "All" && type !== paper.type) continue;
+		if (arxiv || doi) {
+			if (arxiv ? arxivId(paper.source) === arxiv : doiFrom(paper.doi) === doi)
+				result.push({ ...paper, score: 100 });
+			continue;
+		}
 		const primary = [paper.title, paper.authors, paper.tags?.join(" ")]
 			.join(" ")
 			.toLowerCase();
