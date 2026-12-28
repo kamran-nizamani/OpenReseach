@@ -249,9 +249,10 @@ function ManualArxiv({ onImport }) {
 			}}
 		>
 			<p>
-				Save metadata you enter locally. Include v1, v2, etc. to pin an exact
-				version. Without a version, the source tracks the latest revision. No
-				lookup or PDF download occurs.
+				Save metadata you enter locally, including older archive IDs such as
+				hep-th/9901001. Include v1, v2, etc. to pin an exact version. Without a
+				version, the source tracks the latest revision. No lookup or PDF
+				download occurs.
 			</p>
 			<label>
 				arXiv ID or URL
