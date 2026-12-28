@@ -458,7 +458,6 @@ test("manual modern arXiv identifiers normalize exact versions without spoofing"
 		"2609.28586v0",
 		"2609.28586v01",
 		"2609.28586v 1",
-		"hep-th/9901001",
 		"2609.28586\u0000",
 	])
 		assert.equal(arxivId(value), null, value);
@@ -532,4 +531,49 @@ test("manual arXiv versions and DOI records roundtrip and merge without replacin
 			JSON.stringify(importPaper(initialWorkspace(), curatedDuplicate)),
 		),
 	);
+});
+
+test("legacy arXiv identities preserve archive, version and existing notes", () => {
+	for (const value of [
+		"math/0611800v2",
+		"arXiv:math.CA/0611800v2",
+		"https://arxiv.org/abs/math.CA/0611800v2",
+		"https://arxiv.org/pdf/math/0611800v2.pdf",
+	])
+		assert.equal(arxivId(value), "math/0611800v2");
+	assert.equal(arxivId("hep-th/9901001"), "hep-th/9901001");
+	assert.equal(arxivId("cs/0703001v1"), "cs/0703001v1");
+	assert.equal(arxivId("hep-th/9107001"), "hep-th/9107001");
+	for (const invalid of [
+		"cs/0704001",
+		"cs/9106001",
+		"cs/0013001",
+		"cs/0012000",
+		"cs/9901001v0",
+		"cs/../0611800",
+		"math.EVIL/0611800v2",
+		"hep-th.CA/9901001",
+		"https://arxiv.org.evil/abs/cs/0611800v2",
+		"https://arxiv.org/pdf/cs/0611800v2.pdf?x=1",
+	])
+		assert.equal(arxivId(invalid), null, invalid);
+	const first = manualArxiv("math.CA/0611800v2", "Legacy fixture", "", "");
+	let ws = importPaper(initialWorkspace(), first);
+	ws.notes[first.id] = "Pinned evidence";
+	ws = importPaper(
+		ws,
+		manualArxiv("math/0611800v2", "Do not overwrite", "", ""),
+	);
+	ws = importPaper(
+		ws,
+		manualArxiv("math/0611800v1", "Earlier fixture", "", ""),
+	);
+	assert.equal(ws.imports.length, 2);
+	const restored = readBackup(workspaceSnapshot(ws));
+	assert.equal(restored.notes[first.id], "Pinned evidence");
+	assert.equal(
+		restored.imports.find((p) => p.id === first.id).title,
+		"Legacy fixture",
+	);
+	assert.match(citation(first), /https:\/\/arxiv\.org\/abs\/math\/0611800v2$/);
 });
