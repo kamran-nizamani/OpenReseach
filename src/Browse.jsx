@@ -106,7 +106,7 @@ export function Discover({
 					value={query}
 					maxLength={300}
 					onChange={(e) => change({ query: e.target.value })}
-					placeholder="Search papers or authors…"
+					placeholder="Search papers, authors, DOI or arXiv ID…"
 				/>
 				{query && (
 					<button
