@@ -635,3 +635,44 @@ test("Crossref metadata caps never split a supplementary Unicode character", () 
 	);
 	assert.equal(restored.imports[0].title, fits.title);
 });
+
+test("Crossref rejects escaped lone surrogates in metadata rather than saving damaged text", async (t) => {
+	const malformed = [
+		{ title: ["سنڌي\ud800 title"] },
+		{ author: [{ name: "Name\udc00" }] },
+		{ author: [{ given: "A\ud800", family: "B" }] },
+		{ author: [{ family: "B\udc00" }] },
+		{ "container-title": ["Venue\ud800"] },
+		{ "container-title": [], publisher: "Publisher\udc00" },
+		{ abstract: "Abstract\ud800" },
+		{ title: [`${"x".repeat(501)}\udc00`] },
+	];
+	for (const patch of malformed)
+		assert.equal(
+			fromCrossref({ ...entry, ...patch }),
+			null,
+			Object.keys(patch).join(),
+		);
+	const valid = {
+		...entry,
+		title: ["سنڌي اردو 🧾"],
+		author: [{ name: "نام 𐐷" }],
+	};
+	assert.equal(fromCrossref(valid).title, valid.title[0]);
+	let direct = false;
+	t.mock.method(globalThis, "fetch", async () =>
+		Response.json({
+			message: direct
+				? { ...entry, ...malformed[0] }
+				: {
+						items: [
+							{ ...entry, ...malformed[0], DOI: "10.1234/damaged" },
+							valid,
+						],
+					},
+		}),
+	);
+	assert.deepEqual(await lookup("research tools"), [fromCrossref(valid)]);
+	direct = true;
+	await assert.rejects(lookup(entry.DOI), /Invalid paper metadata/);
+});
