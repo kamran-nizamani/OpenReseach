@@ -820,3 +820,38 @@ test("Crossref long multilingual metadata stays valid through storage and CSV ex
 	expect(csv).toContain(venue);
 	expect(csv.includes("\uFFFD")).toBe(false);
 });
+
+test("escaped invalid Unicode in a Crossref response cannot be imported", async ({
+	page,
+}) => {
+	let invalid = true;
+	await page.route("https://api.crossref.org/works/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					DOI: "10.1234/invalid-unicode",
+					title: [invalid ? "Damaged سنڌي\ud800 title" : "Valid سنڌي اردو 🧾"],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("10.1234/invalid-unicode");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Invalid paper metadata from Crossref.",
+	);
+	await expect(button(page, /^Damaged/)).toHaveCount(0);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe(null);
+	invalid = false;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Valid سنڌي/).click();
+	const stored = await page.evaluate(() =>
+		JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+	);
+	expect(stored.imports[0].title).toBe("Valid سنڌي اردو 🧾");
+});
