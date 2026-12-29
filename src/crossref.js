@@ -38,9 +38,27 @@ export function fromCrossref(record) {
 	const doi = doiFrom(record?.DOI);
 	const title = Array.isArray(record?.title) ? plain(record.title[0], 500) : "";
 	if (!doi || !title) return null;
+	const people = Array.isArray(record.author) ? record.author : [];
+	// JSON may contain escaped lone surrogates even after strict UTF-8
+	// decoding. Reject damaged metadata before trimming or truncating it:
+	// Blob/CSV encoding would otherwise silently emit replacement characters.
+	const inspected = [
+		record.title?.[0],
+		record["container-title"]?.[0],
+		record.publisher,
+		record.abstract,
+		...people
+			.slice(0, 5)
+			.flatMap((person) => [person?.name, person?.given, person?.family]),
+	];
+	if (
+		inspected.some(
+			(value) => typeof value === "string" && /[\p{Cs}]/u.test(value),
+		)
+	)
+		return null;
 	const existing = papers.find((p) => p.doi === doi);
 	if (existing) return existing;
-	const people = Array.isArray(record.author) ? record.author : [];
 	const names = people
 		.slice(0, 5)
 		.map(
