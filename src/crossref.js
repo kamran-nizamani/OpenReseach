@@ -9,6 +9,9 @@ export function doiFrom(value) {
 		.toLowerCase()
 		.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/, "");
 	if (
+		// Unicode lowercasing can expand a code point (e.g. U+0130). The
+		// normalized identity must still fit the limit used when reloading it.
+		doi.length > 300 ||
 		!/^10\.\d{4,9}\/[^\s<>"?#\\%]+$/u.test(doi) ||
 		// Control and unpaired surrogate code points can be removed or replaced
 		// when the DOI becomes a browser URL, changing its identity.
