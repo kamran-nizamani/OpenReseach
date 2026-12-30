@@ -217,11 +217,25 @@ export function readBackup(raw) {
 		new TextEncoder().encode(raw).byteLength > MAX_BACKUP_BYTES
 	)
 		throw new Error("Workspace backup is larger than 5 MiB.");
+	let ws;
 	try {
-		return readWorkspace(raw);
+		ws = readWorkspace(raw);
 	} catch {
 		throw new Error("Invalid OpenResearch workspace backup.");
 	}
+	// Strict UTF-8 decoding alone cannot detect JSON-escaped lone surrogates.
+	// Check text that a merge would retain; do not lock legacy local snapshots
+	// or silently substitute replacement characters in imported metadata.
+	const text = [
+		...ws.imports.flatMap((p) => [p.title, p.authors, p.venue, p.abstract]),
+		...Object.values(ws.notes),
+		...ws.collections.map((c) => c.name),
+	];
+	if (text.some((value) => /[\p{Cs}]/u.test(value)))
+		throw new Error(
+			"Invalid Unicode in workspace backup. Keep the original file.",
+		);
+	return ws;
 }
 
 /** Decode a local backup without silently replacing corrupt bytes in notes.
