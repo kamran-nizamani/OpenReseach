@@ -708,3 +708,55 @@ test("Crossref rejects escaped lone surrogates in metadata rather than saving da
 	direct = true;
 	await assert.rejects(lookup(entry.DOI), /Invalid paper metadata/);
 });
+
+test("backup rejects JSON-escaped lone surrogates without locking legacy workspace reads", () => {
+	const ws = importPaper(
+		importPaper(initialWorkspace(), fromCrossref(entry)),
+		manualArxiv("hep-th/9901001v2", "سنڌي اردو 🧾 �", "Author 🧾", "1999"),
+	);
+	ws.notes.rag = "سنڌي اردو 中文 🧾 �";
+	ws.collections[0].name = "Research 🧾 �";
+	assert.deepEqual(readBackupBytes(Buffer.from(workspaceSnapshot(ws))), ws);
+	for (const bad of ["\ud800", "\udfff"]) {
+		for (const patch of [
+			(value) => {
+				value.imports[1].title += bad;
+			},
+			(value) => {
+				value.imports[1].authors += bad;
+			},
+			(value) => {
+				value.imports[1].venue += bad;
+			},
+			(value) => {
+				value.imports[1].abstract += bad;
+			},
+			(value) => {
+				value.imports[0].title += bad;
+			},
+			(value) => {
+				value.imports[0].authors += bad;
+			},
+			(value) => {
+				value.notes.rag += bad;
+			},
+			(value) => {
+				value.collections[0].name += bad;
+			},
+		]) {
+			const damaged = structuredClone(ws);
+			patch(damaged);
+			const raw = workspaceSnapshot(damaged);
+			// The escaped JSON is valid UTF-8, but decoding reveals invalid text.
+			assert.deepEqual(readWorkspace(raw), damaged);
+			assert.throws(
+				() => readBackup(raw),
+				/Invalid Unicode in workspace backup/,
+			);
+			assert.throws(
+				() => readBackupBytes(Buffer.from(raw)),
+				/Invalid Unicode in workspace backup/,
+			);
+		}
+	}
+});
