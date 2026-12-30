@@ -855,3 +855,51 @@ test("escaped invalid Unicode in a Crossref response cannot be imported", async 
 	);
 	expect(stored.imports[0].title).toBe("Valid سنڌي اردو 🧾");
 });
+
+test("overlong normalized DOI cannot make a saved library unreadable", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Previous research note");
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const overflow = `10.1234/${"a".repeat(291)}İ`;
+	const boundary = `10.1234/${"a".repeat(290)}İ`;
+	let invalid = true;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					items: [
+						{
+							DOI: invalid ? overflow : boundary,
+							title: [invalid ? "Overflow candidate" : "Boundary reference"],
+						},
+					],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("research tools");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Invalid paper metadata from Crossref.",
+	);
+	await expect(button(page, /^Overflow candidate/)).toHaveCount(0);
+	expect(await stored()).toBe(before);
+
+	invalid = false;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Boundary reference/).click();
+	const persisted = JSON.parse(await stored());
+	expect(persisted.imports[0].doi).toBe(boundary.toLowerCase());
+	expect(persisted.imports[0].doi.length).toBe(300);
+	expect(persisted.notes.aios).toBe("Previous research note");
+	await page.reload();
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await nav(page, "Library").click();
+	await expect(button(page, /^Boundary reference/)).toBeVisible();
+	expect(JSON.parse(await stored()).notes.aios).toBe("Previous research note");
+});
