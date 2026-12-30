@@ -81,7 +81,7 @@ The [workflow](.github/workflows/deploy-pages.yml) verifies pull requests target
 
 Before the first deployment, select **Settings → Pages → Build and deployment → Source → GitHub Actions** in the repository. A missing Pages site can cause a `Get Pages site failed` error even after a successful build. See [GitHub’s publishing source guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
-DOI import rejects control characters and unpaired UTF-16 surrogates before a lookup or backup merge, preventing malformed identifiers from becoming different browser links. Valid multilingual DOI text is preserved.
+DOI import rejects control characters and unpaired UTF-16 surrogates before a lookup or backup merge, preventing malformed identifiers from becoming different browser links. Valid multilingual DOI text is preserved. Both the input and normalized DOI must fit the 300 UTF-16 code-unit limit; case expansion that exceeds it is rejected before a lookup or import, so the newly saved workspace can be read on reload. This prevents new invalid identities and does not repair previously saved data.
 
 Workspace backup validation also refuses imported records whose DOI already belongs to a curated paper. The original backup is left intact; notes under conflicting IDs are not silently combined.
 
