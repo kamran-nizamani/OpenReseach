@@ -128,6 +128,38 @@ test("malformed DOI code points cannot alias different browser links", async (t)
 	);
 });
 
+test("DOI normalization cannot expand a valid-sized import beyond the workspace limit", async (t) => {
+	// U+0130 expands to two UTF-16 code units when lowercased.
+	const boundary = `10.1234/${"a".repeat(290)}İ`;
+	const overflow = `10.1234/${"a".repeat(291)}İ`;
+	assert.equal(boundary.length, 299);
+	assert.equal(overflow.length, 300);
+	assert.equal(boundary.toLowerCase().length, 300);
+	assert.equal(overflow.toLowerCase().length, 301);
+	const normalized = doiFrom(boundary);
+	assert.equal(normalized, boundary.toLowerCase());
+	assert.equal(doiFrom(normalized), normalized);
+	const paper = fromCrossref({ ...entry, DOI: boundary });
+	const ws = importPaper(initialWorkspace(), paper);
+	ws.notes[paper.id] = "Boundary note";
+	assert.deepEqual(readBackup(workspaceSnapshot(ws)), ws);
+	assert.equal(doiFrom(overflow), null);
+	assert.equal(fromCrossref({ ...entry, DOI: overflow }), null);
+	const mock = t.mock.method(globalThis, "fetch", async () =>
+		Response.json({
+			message: {
+				items: [
+					{ ...entry, DOI: overflow },
+					{ ...entry, DOI: boundary },
+				],
+			},
+		}),
+	);
+	await assert.rejects(lookup(overflow), /enter a DOI/i);
+	assert.equal(mock.mock.callCount(), 0);
+	assert.deepEqual(await lookup("research tools"), [paper]);
+});
+
 test("import normalizes metadata, preserves zero counts and deduplicates by DOI", () => {
 	const p = fromCrossref(entry);
 	assert.equal(p.source, "https://doi.org/10.1234/example.1");
