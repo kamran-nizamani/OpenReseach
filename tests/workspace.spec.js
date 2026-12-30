@@ -903,3 +903,79 @@ test("overlong normalized DOI cannot make a saved library unreadable", async ({
 	await expect(button(page, /^Boundary reference/)).toBeVisible();
 	expect(JSON.parse(await stored()).notes.aios).toBe("Previous research note");
 });
+
+test("backup escaped lone surrogates cannot enter the library or alter saved notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Original research note");
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const doi = "10.1234/backup-unicode";
+	const title = "Valid سنڌي اردو 🧾 �";
+	const backup = {
+		saved: [doi],
+		imports: [
+			{
+				id: doi,
+				doi,
+				source: `https://doi.org/${doi}`,
+				title,
+				authors: "Author 🧾",
+				year: 2026,
+				venue: "Journal",
+				abstract: "",
+				citations: 0,
+				type: "Imported",
+				tags: [],
+			},
+		],
+		notes: { [doi]: "Recovered سندھ 🧾 �" },
+		lastRead: doi,
+		collections: [{ name: "Research 🧾 �", ids: [doi] }],
+	};
+	const choose = (value) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(value)),
+		});
+	await button(page, "Merge workspace").click();
+	for (const patch of [
+		(value) => {
+			value.imports[0].title += "\ud800";
+		},
+		(value) => {
+			value.notes[doi] += "\udfff";
+		},
+		(value) => {
+			value.collections[0].name += "\ud800";
+		},
+	]) {
+		const damaged = structuredClone(backup);
+		patch(damaged);
+		await choose(damaged);
+		await expect(page.getByRole("alert")).toContainText(
+			"Invalid Unicode in workspace backup",
+		);
+		await expect(button(page, "Apply merge")).toHaveCount(0);
+		expect(await stored()).toBe(before);
+	}
+	await choose(backup);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = JSON.parse(await stored());
+	expect(merged.notes.aios).toBe("Original research note");
+	expect(merged.notes[doi]).toBe(backup.notes[doi]);
+	expect(merged.imports[0].title).toBe(title);
+	await nav(page, "Library").click();
+	await expect(button(page, /^Valid سنڌي/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain(title);
+	expect(csv).not.toContain(backup.notes[doi]);
+});
