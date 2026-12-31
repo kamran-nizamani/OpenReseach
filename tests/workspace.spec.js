@@ -979,3 +979,45 @@ test("backup escaped lone surrogates cannot enter the library or alter saved not
 	expect(csv).toContain(title);
 	expect(csv).not.toContain(backup.notes[doi]);
 });
+
+test("ambiguous backup JSON cannot silently discard notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Original research note");
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { rag: 'Recovered note with "title": and {}[]' },
+		lastRead: "rag",
+		collections: [{ name: "Recovery", ids: ["rag"] }],
+	};
+	const valid = JSON.stringify(backup);
+	const choose = (raw) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(raw),
+		});
+	await button(page, "Merge workspace").click();
+	for (const raw of [
+		valid.replace('"notes":{', '"notes":{},"notes":{'),
+		valid.replace('"rag":', '"rag":"Different note","\\u0072ag":'),
+	]) {
+		await choose(raw);
+		await expect(page.getByRole("alert")).toContainText("Duplicate JSON field");
+		await expect(button(page, "Apply merge")).toHaveCount(0);
+		expect(await stored()).toBe(before);
+	}
+	await choose(valid);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = JSON.parse(await stored());
+	expect(merged.notes.aios).toBe("Original research note");
+	expect(merged.notes.rag).toBe(backup.notes.rag);
+});
