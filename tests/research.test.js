@@ -760,3 +760,28 @@ test("backup rejects JSON-escaped lone surrogates without locking legacy workspa
 		}
 	}
 });
+
+test("backup rejects duplicate JSON object members before preview", () => {
+	const ws = importPaper(initialWorkspace(), fromCrossref(entry));
+	ws.notes.rag = 'Note with a quoted key "title": and braces {}[]';
+	const valid = workspaceSnapshot(ws);
+	// Repeated field names in separate objects and key-shaped text inside
+	// note strings are ordinary data, not duplicate members.
+	assert.deepEqual(readBackup(valid), ws);
+	for (const raw of [
+		valid.replace('"notes": {', '"notes": {}, "notes": {'),
+		valid.replace('"rag":', '"rag": "Discarded note", "\\u0072ag":'),
+		valid.replace('"title":', '"title": "Discarded title", "title":'),
+		valid.replace('"name":', '"name": "Discarded collection", "name":'),
+	]) {
+		assert.notEqual(raw, valid);
+		// JSON.parse picks the last value, while the first could contain
+		// an entirely different note or citation.
+		assert.deepEqual(readWorkspace(raw), ws);
+		assert.throws(() => readBackup(raw), /Duplicate JSON field/);
+		assert.throws(
+			() => readBackupBytes(Buffer.from(raw)),
+			/Duplicate JSON field/,
+		);
+	}
+});
