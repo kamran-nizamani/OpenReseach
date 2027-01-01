@@ -1,5 +1,6 @@
 /** @import {Paper,CrossrefRecord} from "./types" */
 import { papers } from "./papers.js";
+import { hasDuplicateJsonFields } from "./json-fields.js";
 
 /** @param {unknown} value */
 export function doiFrom(value) {
@@ -173,9 +174,17 @@ async function readMetadata(response) {
 	} catch {
 		throw new Error("Invalid UTF-8 in Crossref response. Try again later.");
 	}
+	let metadata;
 	try {
-		return JSON.parse(json);
+		metadata = JSON.parse(json);
 	} catch {
 		throw new Error("Invalid response from Crossref.");
 	}
+	// Object member names are decoded before comparison. Do not silently
+	// choose a DOI, title or other field from a contradictory response.
+	if (hasDuplicateJsonFields(json))
+		throw new Error(
+			"Duplicate JSON field in Crossref response. Try again later.",
+		);
+	return metadata;
 }
