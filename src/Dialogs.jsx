@@ -1,6 +1,7 @@
 /** @import {DialogProps,Paper,Workspace} from "./types" */
 import { useEffect, useRef, useState } from "react";
 import { Search, X, BookOpen, Library } from "lucide-react";
+import { manualArxiv } from "./arxiv.js";
 import { lookup } from "./crossref.js";
 import {
 	search,
@@ -50,7 +51,7 @@ export function WorkspaceDialog({
 			{title === "Search" && (
 				<CommandPalette {...{ selected, catalog, nav, openPaper }} />
 			)}
-			{title === "Import paper" && <ImportPaper onImport={onImport} />}
+			{title === "Import paper" && <ImportOptions onImport={onImport} />}
 			{title === "Merge workspace" && (
 				<MergeWorkspace {...{ ws, update, close }} />
 			)}
@@ -61,7 +62,8 @@ export function WorkspaceDialog({
 				<div className="instructions">
 					<p>
 						Search the workspace by title, topic, author or year. Import
-						searches Crossref by keyword or DOI.
+						searches Crossref by keyword or DOI, or saves an arXiv reference
+						locally.
 					</p>
 					<p>
 						Bookmark papers to organize them into collections. Select two or
@@ -89,7 +91,9 @@ export function WorkspaceDialog({
 					<p>
 						{selected.finding
 							? "Curated reading guide"
-							: "Crossref metadata and reading prompt"}
+							: selected.type === "Manual arXiv"
+								? "Manually entered metadata and reading prompt"
+								: "Crossref metadata and reading prompt"}
 					</p>
 					<button
 						type="button"
@@ -123,7 +127,7 @@ function CommandPalette({ selected, catalog, nav, openPaper }) {
 					value={query}
 					maxLength={300}
 					onChange={(e) => setQuery(e.target.value)}
-					placeholder="Search your research workspace…"
+					placeholder="Search papers, DOI or arXiv ID…"
 				/>
 				<kbd>ESC</kbd>
 			</div>
@@ -186,6 +190,109 @@ function AddCollection({ ws, update, close }) {
 			{error && <p role="alert">{error}</p>}
 			<button type="submit" className="hero-btn">
 				Create collection
+			</button>
+		</form>
+	);
+}
+
+/** @param {Pick<DialogProps,"onImport">} props */
+function ImportOptions({ onImport }) {
+	const [manual, setManual] = useState(false);
+	return (
+		<>
+			<div className="segmented">
+				<button
+					type="button"
+					aria-pressed={!manual}
+					className={!manual ? "on" : ""}
+					onClick={() => setManual(false)}
+				>
+					Crossref
+				</button>
+				<button
+					type="button"
+					aria-pressed={manual}
+					className={manual ? "on" : ""}
+					onClick={() => setManual(true)}
+				>
+					Manual arXiv
+				</button>
+			</div>
+			{manual ? (
+				<ManualArxiv onImport={onImport} />
+			) : (
+				<ImportPaper onImport={onImport} />
+			)}
+		</>
+	);
+}
+
+/** @param {Pick<DialogProps,"onImport">} props */
+function ManualArxiv({ onImport }) {
+	const [id, setId] = useState("");
+	const [title, setTitle] = useState("");
+	const [authors, setAuthors] = useState("");
+	const [year, setYear] = useState("");
+	const [error, setError] = useState("");
+	return (
+		<form
+			className="instructions"
+			onSubmit={(event) => {
+				event.preventDefault();
+				try {
+					onImport(manualArxiv(id, title, authors, year));
+				} catch (err) {
+					setError(
+						err instanceof Error ? err.message : "Invalid arXiv reference.",
+					);
+				}
+			}}
+		>
+			<p>
+				Save metadata you enter locally, including older archive IDs such as
+				hep-th/9901001. Include v1, v2, etc. to pin an exact version. Without a
+				version, the source tracks the latest revision. No lookup or PDF
+				download occurs.
+			</p>
+			<label>
+				arXiv ID or URL
+				<input
+					required
+					maxLength={300}
+					value={id}
+					onChange={(e) => setId(e.target.value)}
+					placeholder="2609.28586v2"
+				/>
+			</label>
+			<label>
+				Paper title
+				<input
+					required
+					maxLength={500}
+					value={title}
+					onChange={(e) => setTitle(e.target.value)}
+				/>
+			</label>
+			<label>
+				Authors (optional)
+				<input
+					maxLength={500}
+					value={authors}
+					onChange={(e) => setAuthors(e.target.value)}
+				/>
+			</label>
+			<label>
+				Year (optional)
+				<input
+					maxLength={4}
+					inputMode="numeric"
+					value={year}
+					onChange={(e) => setYear(e.target.value)}
+				/>
+			</label>
+			{error && <p role="alert">{error}</p>}
+			<button type="submit" className="hero-btn">
+				Save arXiv reference
 			</button>
 		</form>
 	);

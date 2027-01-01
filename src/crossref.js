@@ -1,5 +1,6 @@
 /** @import {Paper,CrossrefRecord} from "./types" */
 import { papers } from "./papers.js";
+import { hasDuplicateJsonFields } from "./json-fields.js";
 
 /** @param {unknown} value */
 export function doiFrom(value) {
@@ -9,6 +10,9 @@ export function doiFrom(value) {
 		.toLowerCase()
 		.replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/, "");
 	if (
+		// Unicode lowercasing can expand a code point (e.g. U+0130). The
+		// normalized identity must still fit the limit used when reloading it.
+		doi.length > 300 ||
 		!/^10\.\d{4,9}\/[^\s<>"?#\\%]+$/u.test(doi) ||
 		// Control and unpaired surrogate code points can be removed or replaced
 		// when the DOI becomes a browser URL, changing its identity.
@@ -21,13 +25,16 @@ export function doiFrom(value) {
 
 /** @param {unknown} value @param {number} limit */
 function plain(value, limit) {
-	return typeof value === "string"
-		? value
-				.slice(0, limit)
-				.replace(/<[^>]*>/g, " ")
-				.replace(/\s+/g, " ")
-				.trim()
-		: "";
+	if (typeof value !== "string") return "";
+	// Keep the existing UTF-16 length cap without splitting a valid surrogate
+	// pair when a supplementary character crosses the truncation boundary.
+	const boundary = value.codePointAt(limit - 1);
+	const end = boundary !== undefined && boundary > 0xffff ? limit - 1 : limit;
+	return value
+		.slice(0, end)
+		.replace(/<[^>]*>/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 /** @param {CrossrefRecord} record @returns {Paper|null} */
@@ -35,9 +42,27 @@ export function fromCrossref(record) {
 	const doi = doiFrom(record?.DOI);
 	const title = Array.isArray(record?.title) ? plain(record.title[0], 500) : "";
 	if (!doi || !title) return null;
+	const people = Array.isArray(record.author) ? record.author : [];
+	// JSON may contain escaped lone surrogates even after strict UTF-8
+	// decoding. Reject damaged metadata before trimming or truncating it:
+	// Blob/CSV encoding would otherwise silently emit replacement characters.
+	const inspected = [
+		record.title?.[0],
+		record["container-title"]?.[0],
+		record.publisher,
+		record.abstract,
+		...people
+			.slice(0, 5)
+			.flatMap((person) => [person?.name, person?.given, person?.family]),
+	];
+	if (
+		inspected.some(
+			(value) => typeof value === "string" && /[\p{Cs}]/u.test(value),
+		)
+	)
+		return null;
 	const existing = papers.find((p) => p.doi === doi);
 	if (existing) return existing;
-	const people = Array.isArray(record.author) ? record.author : [];
 	const names = people
 		.slice(0, 5)
 		.map(
@@ -149,9 +174,17 @@ async function readMetadata(response) {
 	} catch {
 		throw new Error("Invalid UTF-8 in Crossref response. Try again later.");
 	}
+	let metadata;
 	try {
-		return JSON.parse(json);
+		metadata = JSON.parse(json);
 	} catch {
 		throw new Error("Invalid response from Crossref.");
 	}
+	// Object member names are decoded before comparison. Do not silently
+	// choose a DOI, title or other field from a contradictory response.
+	if (hasDuplicateJsonFields(json))
+		throw new Error(
+			"Duplicate JSON field in Crossref response. Try again later.",
+		);
+	return metadata;
 }

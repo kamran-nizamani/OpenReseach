@@ -646,3 +646,417 @@ test("literature CSV exports only saved metadata in the current scope without mo
 		),
 	).toBe(original);
 });
+
+test("manual arXiv references preserve versions and notes without network lookup", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	const save = async (id, title) => {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click({ timeout: 3000 });
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	};
+	await save("https://arxiv.org/pdf/2609.28586v1.pdf", "Version one fixture");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v1",
+	);
+	await notes(page).fill("First version note");
+	await save("arXiv:2609.28586v2", "Version two fixture");
+	await expect(notes(page)).toHaveValue("");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v2",
+	);
+	await save("2609.28586v1", "Do not overwrite title");
+	await expect(notes(page)).toHaveValue("First version note");
+	await expect(
+		page.getByRole("heading", { name: "Version one fixture" }),
+	).toBeVisible();
+	await save("2609.28586", "Unversioned fixture");
+	await expect(
+		page.getByText("arXiv (latest, not pinned)").first(),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Version one fixture/)).toBeVisible();
+	await expect(button(page, /^Version two fixture/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain("https://arxiv.org/abs/2609.28586v1");
+	expect(csv).toContain("https://arxiv.org/abs/2609.28586v2");
+	expect(csv).not.toContain("First version note");
+	expect(requests).toEqual([]);
+});
+
+test("legacy arXiv IDs use one canonical version-specific record", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	const save = async (id, title) => {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click();
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	};
+	await save("https://arxiv.org/pdf/math.CA/0611800v2.pdf", "Legacy fixture");
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/math/0611800v2",
+	);
+	await notes(page).fill("Legacy version note");
+	await save("math/0611800v2", "Duplicate alias");
+	await expect(notes(page)).toHaveValue("Legacy version note");
+	await expect(
+		page.getByRole("heading", { name: "Legacy fixture" }),
+	).toBeVisible();
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Legacy fixture/)).toHaveCount(1);
+	await expect(button(page, /^Duplicate alias/)).toHaveCount(0);
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain("https://arxiv.org/abs/math/0611800v2");
+	expect(csv).not.toContain("Legacy version note");
+	expect(requests).toEqual([]);
+});
+
+test("exact local source search distinguishes arXiv v1 from v10 and accepts source links", async ({
+	page,
+}) => {
+	const requests = [];
+	page.on("request", (request) => {
+		if (!request.url().startsWith("http://127.0.0.1:4273/"))
+			requests.push(request.url());
+	});
+	for (const [id, title] of [
+		["2609.28586v1", "First exact fixture"],
+		["2609.28586v10", "Tenth exact fixture"],
+	]) {
+		await button(page, "Import").click();
+		await button(page, "Manual arXiv").click();
+		await page.getByLabel("arXiv ID or URL").fill(id);
+		await page.getByLabel("Paper title").fill(title);
+		await button(page, "Save arXiv reference").click();
+	}
+	await nav(page, "Discover").click();
+	const search = page.getByRole("textbox", { name: "Search papers" });
+	await search.fill("2609.28586v1");
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await expect(page.getByRole("article")).toContainText("First exact fixture");
+	await search.fill("2609.28586");
+	await expect(page.getByText("No papers found")).toBeVisible();
+	await search.fill("https://doi.org/10.18653/v1/2024.eacl-demo.16");
+	await expect(page.getByRole("article")).toHaveCount(1);
+	await expect(page.getByRole("article")).toContainText("RAGAS");
+	await button(page, "Search workspace").click();
+	await page
+		.getByRole("searchbox", { name: "Find paper" })
+		.fill("https://arxiv.org/pdf/2609.28586v1.pdf");
+	await page.keyboard.press("Enter");
+	await expect(
+		page.getByRole("heading", { name: "First exact fixture" }),
+	).toBeVisible();
+	await expect(page.getByRole("link", { name: "View source" })).toHaveAttribute(
+		"href",
+		"https://arxiv.org/abs/2609.28586v1",
+	);
+	expect(requests).toEqual([]);
+});
+
+test("Crossref long multilingual metadata stays valid through storage and CSV export", async ({
+	page,
+}) => {
+	const title = `سنڌي ${"x".repeat(494)}`;
+	const venue = `سنڌي ${"x".repeat(173)}🧾`;
+	const author = `Author ${"x".repeat(92)}`;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					DOI: "10.1234/unicode-boundary",
+					title: [`${title}🧾tail`],
+					author: [{ name: `${author}🧾tail` }],
+					"container-title": [`${venue}tail`],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page
+		.getByLabel("Title, author or DOI")
+		.fill("10.1234/unicode-boundary");
+	await button(page, "Search Crossref").click();
+	await button(page, /^سنڌي x/).click();
+	const stored = () =>
+		page.evaluate(
+			() =>
+				JSON.parse(localStorage.getItem("openresearch.workspace.v1"))
+					.imports[0],
+		);
+	expect((await stored()).title).toBe(title);
+	expect((await stored()).venue).toBe(venue);
+	expect((await stored()).authors).toBe(author);
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^سنڌي x/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain(title);
+	expect(csv).toContain(venue);
+	expect(csv.includes("\uFFFD")).toBe(false);
+});
+
+test("escaped invalid Unicode in a Crossref response cannot be imported", async ({
+	page,
+}) => {
+	let invalid = true;
+	await page.route("https://api.crossref.org/works/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					DOI: "10.1234/invalid-unicode",
+					title: [invalid ? "Damaged سنڌي\ud800 title" : "Valid سنڌي اردو 🧾"],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("10.1234/invalid-unicode");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Invalid paper metadata from Crossref.",
+	);
+	await expect(button(page, /^Damaged/)).toHaveCount(0);
+	expect(
+		await page.evaluate(() =>
+			localStorage.getItem("openresearch.workspace.v1"),
+		),
+	).toBe(null);
+	invalid = false;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Valid سنڌي/).click();
+	const stored = await page.evaluate(() =>
+		JSON.parse(localStorage.getItem("openresearch.workspace.v1")),
+	);
+	expect(stored.imports[0].title).toBe("Valid سنڌي اردو 🧾");
+});
+
+test("overlong normalized DOI cannot make a saved library unreadable", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Previous research note");
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const overflow = `10.1234/${"a".repeat(291)}İ`;
+	const boundary = `10.1234/${"a".repeat(290)}İ`;
+	let invalid = true;
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({
+			json: {
+				message: {
+					items: [
+						{
+							DOI: invalid ? overflow : boundary,
+							title: [invalid ? "Overflow candidate" : "Boundary reference"],
+						},
+					],
+				},
+			},
+		}),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill("research tools");
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Invalid paper metadata from Crossref.",
+	);
+	await expect(button(page, /^Overflow candidate/)).toHaveCount(0);
+	expect(await stored()).toBe(before);
+
+	invalid = false;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Boundary reference/).click();
+	const persisted = JSON.parse(await stored());
+	expect(persisted.imports[0].doi).toBe(boundary.toLowerCase());
+	expect(persisted.imports[0].doi.length).toBe(300);
+	expect(persisted.notes.aios).toBe("Previous research note");
+	await page.reload();
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await nav(page, "Library").click();
+	await expect(button(page, /^Boundary reference/)).toBeVisible();
+	expect(JSON.parse(await stored()).notes.aios).toBe("Previous research note");
+});
+
+test("backup escaped lone surrogates cannot enter the library or alter saved notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Original research note");
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const doi = "10.1234/backup-unicode";
+	const title = "Valid سنڌي اردو 🧾 �";
+	const backup = {
+		saved: [doi],
+		imports: [
+			{
+				id: doi,
+				doi,
+				source: `https://doi.org/${doi}`,
+				title,
+				authors: "Author 🧾",
+				year: 2026,
+				venue: "Journal",
+				abstract: "",
+				citations: 0,
+				type: "Imported",
+				tags: [],
+			},
+		],
+		notes: { [doi]: "Recovered سندھ 🧾 �" },
+		lastRead: doi,
+		collections: [{ name: "Research 🧾 �", ids: [doi] }],
+	};
+	const choose = (value) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(value)),
+		});
+	await button(page, "Merge workspace").click();
+	for (const patch of [
+		(value) => {
+			value.imports[0].title += "\ud800";
+		},
+		(value) => {
+			value.notes[doi] += "\udfff";
+		},
+		(value) => {
+			value.collections[0].name += "\ud800";
+		},
+	]) {
+		const damaged = structuredClone(backup);
+		patch(damaged);
+		await choose(damaged);
+		await expect(page.getByRole("alert")).toContainText(
+			"Invalid Unicode in workspace backup",
+		);
+		await expect(button(page, "Apply merge")).toHaveCount(0);
+		expect(await stored()).toBe(before);
+	}
+	await choose(backup);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = JSON.parse(await stored());
+	expect(merged.notes.aios).toBe("Original research note");
+	expect(merged.notes[doi]).toBe(backup.notes[doi]);
+	expect(merged.imports[0].title).toBe(title);
+	await nav(page, "Library").click();
+	await expect(button(page, /^Valid سنڌي/)).toBeVisible();
+	const pending = page.waitForEvent("download");
+	await button(page, "Export papers CSV").click();
+	const csv = await readFile(await (await pending).path(), "utf8");
+	expect(csv).toContain(title);
+	expect(csv).not.toContain(backup.notes[doi]);
+});
+
+test("ambiguous backup JSON cannot silently discard notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Original research note");
+	await nav(page, "Library").click();
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const backup = {
+		saved: ["rag"],
+		imports: [],
+		notes: { rag: 'Recovered note with "title": and {}[]' },
+		lastRead: "rag",
+		collections: [{ name: "Recovery", ids: ["rag"] }],
+	};
+	const valid = JSON.stringify(backup);
+	const choose = (raw) =>
+		page.getByLabel("Workspace JSON file").setInputFiles({
+			name: "backup.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(raw),
+		});
+	await button(page, "Merge workspace").click();
+	for (const raw of [
+		valid.replace('"notes":{', '"notes":{},"notes":{'),
+		valid.replace('"rag":', '"rag":"Different note","\\u0072ag":'),
+	]) {
+		await choose(raw);
+		await expect(page.getByRole("alert")).toContainText("Duplicate JSON field");
+		await expect(button(page, "Apply merge")).toHaveCount(0);
+		expect(await stored()).toBe(before);
+	}
+	await choose(valid);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Apply merge").click();
+	await page.reload();
+	const merged = JSON.parse(await stored());
+	expect(merged.notes.aios).toBe("Original research note");
+	expect(merged.notes.rag).toBe(backup.notes.rag);
+});
+
+test("ambiguous Crossref JSON never offers an import and valid retry preserves notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Existing research note");
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const doi = "10.1234/duplicate-json";
+	const valid = JSON.stringify({
+		message: { DOI: doi, title: ["Valid reference"] },
+	});
+	let body = valid.replace(
+		'"title":',
+		'"title":["Different reference"],"title":',
+	);
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({ contentType: "application/json", body }),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill(doi);
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Duplicate JSON field in Crossref response",
+	);
+	await expect(button(page, /^Valid reference/)).toHaveCount(0);
+	expect(await stored()).toBe(before);
+	body = valid;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Valid reference/).click();
+	const saved = JSON.parse(await stored());
+	expect(saved.notes.aios).toBe("Existing research note");
+	expect(saved.imports[0].doi).toBe(doi);
+	expect(saved.imports[0].title).toBe("Valid reference");
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Valid reference/)).toBeVisible();
+});

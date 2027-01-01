@@ -1,5 +1,7 @@
 /** @import {Paper,Workspace} from "./types" */
+import { arxivId, validManualArxiv } from "./arxiv.js";
 import { doiFrom } from "./crossref.js";
+import { hasDuplicateJsonFields } from "./json-fields.js";
 import { papers } from "./papers.js";
 
 export const storageKey = "openresearch.workspace.v1";
@@ -24,24 +26,25 @@ function validImport(p) {
 	return (
 		p &&
 		typeof p.id === "string" &&
-		doiFrom(p.id) === p.id &&
-		p.doi === p.id &&
-		p.source === `https://doi.org/${p.id}` &&
-		p.type === "Imported" &&
 		[p.problem, p.question, p.approach, p.finding].every(
 			(x) => x === undefined,
 		) &&
 		Array.isArray(p.tags) &&
 		p.tags.length === 0 &&
-		[p.title, p.authors, p.abstract, p.venue].every(
-			(x) => typeof x === "string" && x.length <= 8000,
-		) &&
-		p.title.trim() &&
-		(p.year === null || Number.isInteger(p.year)) &&
-		(p.citations === null ||
-			(typeof p.citations === "number" &&
-				Number.isSafeInteger(p.citations) &&
-				p.citations >= 0))
+		(validManualArxiv(p) ||
+			(doiFrom(p.id) === p.id &&
+				p.doi === p.id &&
+				p.source === `https://doi.org/${p.id}` &&
+				p.type === "Imported" &&
+				[p.title, p.authors, p.abstract, p.venue].every(
+					(x) => typeof x === "string" && x.length <= 8000,
+				) &&
+				p.title.trim() &&
+				(p.year === null || Number.isInteger(p.year)) &&
+				(p.citations === null ||
+					(typeof p.citations === "number" &&
+						Number.isSafeInteger(p.citations) &&
+						p.citations >= 0))))
 	);
 }
 /** @param {string[]} ids @param {Set<string>} known */
@@ -158,12 +161,21 @@ export function citation(p) {
 }
 /** @param {Paper[]} catalog @param {string} query */
 export function search(catalog, query, type = "All", order = "Relevance") {
+	// A complete DOI or arXiv reference names one exact source identity.
+	// Do not fall back to substring matches: v1 is not v10 or latest.
+	const arxiv = arxivId(query);
+	const doi = doiFrom(query);
 	const terms = [
 		...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean)),
 	];
 	const result = [];
 	for (const paper of catalog) {
 		if (type !== "All" && type !== paper.type) continue;
+		if (arxiv || doi) {
+			if (arxiv ? arxivId(paper.source) === arxiv : doiFrom(paper.doi) === doi)
+				result.push({ ...paper, score: 100 });
+			continue;
+		}
 		const primary = [paper.title, paper.authors, paper.tags?.join(" ")]
 			.join(" ")
 			.toLowerCase();
@@ -172,6 +184,7 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 			paper.year,
 			paper.abstract,
 			paper.doi,
+			paper.type === "Manual arXiv" ? paper.id : "",
 			paper.type,
 			paper.question,
 		]
@@ -205,11 +218,31 @@ export function readBackup(raw) {
 		new TextEncoder().encode(raw).byteLength > MAX_BACKUP_BYTES
 	)
 		throw new Error("Workspace backup is larger than 5 MiB.");
+	let ws;
 	try {
-		return readWorkspace(raw);
+		ws = readWorkspace(raw);
 	} catch {
 		throw new Error("Invalid OpenResearch workspace backup.");
 	}
+	// JSON.parse silently overwrites repeated object members. Reject ambiguous
+	// backups before previewing or merging, without changing legacy reads.
+	if (hasDuplicateJsonFields(raw))
+		throw new Error(
+			"Duplicate JSON field in workspace backup. Keep the original file.",
+		);
+	// Strict UTF-8 decoding alone cannot detect JSON-escaped lone surrogates.
+	// Check text that a merge would retain; do not lock legacy local snapshots
+	// or silently substitute replacement characters in imported metadata.
+	const text = [
+		...ws.imports.flatMap((p) => [p.title, p.authors, p.venue, p.abstract]),
+		...Object.values(ws.notes),
+		...ws.collections.map((c) => c.name),
+	];
+	if (text.some((value) => /[\p{Cs}]/u.test(value)))
+		throw new Error(
+			"Invalid Unicode in workspace backup. Keep the original file.",
+		);
+	return ws;
 }
 
 /** Decode a local backup without silently replacing corrupt bytes in notes.

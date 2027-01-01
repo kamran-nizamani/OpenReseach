@@ -16,6 +16,7 @@ import {
 	MAX_BACKUP_BYTES,
 } from "../src/workspace.js";
 import { doiFrom, fromCrossref, lookup } from "../src/crossref.js";
+import { arxivId, manualArxiv } from "../src/arxiv.js";
 
 const entry = {
 	DOI: "10.1234/Example.1",
@@ -127,6 +128,38 @@ test("malformed DOI code points cannot alias different browser links", async (t)
 	);
 });
 
+test("DOI normalization cannot expand a valid-sized import beyond the workspace limit", async (t) => {
+	// U+0130 expands to two UTF-16 code units when lowercased.
+	const boundary = `10.1234/${"a".repeat(290)}İ`;
+	const overflow = `10.1234/${"a".repeat(291)}İ`;
+	assert.equal(boundary.length, 299);
+	assert.equal(overflow.length, 300);
+	assert.equal(boundary.toLowerCase().length, 300);
+	assert.equal(overflow.toLowerCase().length, 301);
+	const normalized = doiFrom(boundary);
+	assert.equal(normalized, boundary.toLowerCase());
+	assert.equal(doiFrom(normalized), normalized);
+	const paper = fromCrossref({ ...entry, DOI: boundary });
+	const ws = importPaper(initialWorkspace(), paper);
+	ws.notes[paper.id] = "Boundary note";
+	assert.deepEqual(readBackup(workspaceSnapshot(ws)), ws);
+	assert.equal(doiFrom(overflow), null);
+	assert.equal(fromCrossref({ ...entry, DOI: overflow }), null);
+	const mock = t.mock.method(globalThis, "fetch", async () =>
+		Response.json({
+			message: {
+				items: [
+					{ ...entry, DOI: overflow },
+					{ ...entry, DOI: boundary },
+				],
+			},
+		}),
+	);
+	await assert.rejects(lookup(overflow), /enter a DOI/i);
+	assert.equal(mock.mock.callCount(), 0);
+	assert.deepEqual(await lookup("research tools"), [paper]);
+});
+
 test("import normalizes metadata, preserves zero counts and deduplicates by DOI", () => {
 	const p = fromCrossref(entry);
 	assert.equal(p.source, "https://doi.org/10.1234/example.1");
@@ -213,6 +246,38 @@ test("Crossref caps payloads and refuses a mismatched DOI or invalid JSON", asyn
 	mock.mock.mockImplementation(async () => new Response("not json"));
 	await assert.rejects(lookup("research"), /invalid response/i);
 });
+test("Crossref rejects duplicate JSON members before selecting metadata", async (t) => {
+	const raw = JSON.stringify({ message: entry });
+	const conflicts = [
+		raw.replace('"message":', '"message":{},"message":'),
+		raw.replace('"DOI":', '"DOI":"10.1234/other","\\u0044OI":'),
+		raw.replace('"title":', '"title":["Wrong title"],"title":'),
+		raw.replace('"family":', '"family":"Wrong author","family":'),
+	];
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(raw),
+	);
+	for (const conflict of conflicts) {
+		assert.notEqual(conflict, raw);
+		mock.mock.mockImplementation(async () => new Response(conflict));
+		await assert.rejects(lookup(entry.DOI), /duplicate JSON field.*Crossref/i);
+	}
+	// Equal member names in different objects and JSON-like text are valid.
+	const quoted = { ...entry, title: ['Title with {"DOI":"not a key"}'] };
+	mock.mock.mockImplementation(
+		async () =>
+			new Response(
+				JSON.stringify({
+					message: { items: [quoted, { ...entry, DOI: "10.1234/other" }] },
+				}),
+			),
+	);
+	assert.equal((await lookup("research"))[0].title, quoted.title[0]);
+	assert.equal((await lookup("research")).length, 2);
+});
+
 test("cancelling an import cancels the provider request", async (t) => {
 	const controller = new AbortController();
 	t.mock.method(
@@ -436,4 +501,319 @@ test("literature CSV preserves metadata and defends against spreadsheet formula 
 		);
 	}
 	assert.equal(paper.title, '  =1+2, "研究"');
+});
+
+test("manual modern arXiv identifiers normalize exact versions without spoofing", () => {
+	for (const value of [
+		"2609.28586v2",
+		"arXiv:2609.28586v2",
+		"https://arxiv.org/abs/2609.28586v2",
+		"https://arxiv.org/pdf/2609.28586v2.pdf",
+	])
+		assert.equal(arxivId(value), "2609.28586v2");
+	for (const value of [
+		"https://arxiv.org.evil/abs/2609.28586v2",
+		"https://arxiv.org/abs/2609.28586v2?x=1",
+		"https://arxiv.org/abs/2609.28586v2.pdf",
+		"https://arxiv.org/pdf/../2609.28586v2",
+		"https://arxiv.org@evil/abs/2609.28586v2",
+		"2600.28586",
+		"2613.28586",
+		"2609.28586v0",
+		"2609.28586v01",
+		"2609.28586v 1",
+		"2609.28586\u0000",
+	])
+		assert.equal(arxivId(value), null, value);
+	assert.throws(() => manualArxiv("2609.28586v2", "", "", ""));
+	assert.throws(() => manualArxiv("2609.28586v2", "Fixture", "", "26"));
+	assert.equal(
+		manualArxiv("2403.16971", "Do not duplicate", "", "").id,
+		"aios",
+	);
+});
+
+test("manual arXiv versions and DOI records roundtrip and merge without replacing existing notes", () => {
+	const first = manualArxiv("2609.28586v1", "First", "A. Example", "2026");
+	const second = manualArxiv("2609.28586v2", "Second", "", "");
+	const latest = manualArxiv("2609.28586", "Latest", "", "");
+	let ws = importPaper(initialWorkspace(), first);
+	ws.notes[first.id] = "Existing note";
+	ws = importPaper(
+		ws,
+		manualArxiv("https://arxiv.org/pdf/2609.28586v1.pdf", "Changed", "", ""),
+	);
+	assert.equal(ws.imports.length, 1);
+	assert.equal(ws.imports[0].title, "First");
+	const incoming = importPaper(
+		importPaper(importPaper(initialWorkspace(), second), latest),
+		fromCrossref(entry),
+	);
+	const result = mergeWorkspace(ws, readBackup(workspaceSnapshot(incoming))).ws;
+	assert.equal(result.imports.length, 4);
+	assert.equal(result.notes[first.id], "Existing note");
+	const saved = readBackup(workspaceSnapshot(result));
+	assert.equal(
+		saved.imports.find((p) => p.id === second.id).source,
+		"https://arxiv.org/abs/2609.28586v2",
+	);
+	assert.deepEqual(
+		search(result.imports, "2609.28586v2").map((p) => p.id),
+		[second.id],
+	);
+	assert.match(citation(second), /2609\.28586v2$/);
+	assert.match(citation(latest), /latest, not pinned/);
+	for (const patch of [
+		{ source: "https://arxiv.org/abs/2609.28586v1" },
+		{ venue: "arXiv (latest, not pinned)" },
+		{ doi: "10.1234/fake" },
+		{ citations: 1 },
+		{ abstract: "invented" },
+		{ year: 0 },
+		{ finding: "invented" },
+	]) {
+		assert.throws(
+			() =>
+				readBackup(
+					JSON.stringify({
+						...incoming,
+						imports: incoming.imports.map((p) =>
+							p.id === second.id ? { ...p, ...patch } : p,
+						),
+					}),
+				),
+			/Invalid OpenResearch/,
+		);
+	}
+	const curatedDuplicate = {
+		...latest,
+		id: "arxiv:2403.16971",
+		source: "https://arxiv.org/abs/2403.16971",
+	};
+	assert.throws(() =>
+		readBackup(
+			JSON.stringify(importPaper(initialWorkspace(), curatedDuplicate)),
+		),
+	);
+});
+
+test("legacy arXiv identities preserve archive, version and existing notes", () => {
+	for (const value of [
+		"math/0611800v2",
+		"arXiv:math.CA/0611800v2",
+		"https://arxiv.org/abs/math.CA/0611800v2",
+		"https://arxiv.org/pdf/math/0611800v2.pdf",
+	])
+		assert.equal(arxivId(value), "math/0611800v2");
+	assert.equal(arxivId("hep-th/9901001"), "hep-th/9901001");
+	assert.equal(arxivId("cs/0703001v1"), "cs/0703001v1");
+	assert.equal(arxivId("hep-th/9107001"), "hep-th/9107001");
+	for (const invalid of [
+		"cs/0704001",
+		"cs/9106001",
+		"cs/0013001",
+		"cs/0012000",
+		"cs/9901001v0",
+		"cs/../0611800",
+		"math.EVIL/0611800v2",
+		"hep-th.CA/9901001",
+		"https://arxiv.org.evil/abs/cs/0611800v2",
+		"https://arxiv.org/pdf/cs/0611800v2.pdf?x=1",
+	])
+		assert.equal(arxivId(invalid), null, invalid);
+	const first = manualArxiv("math.CA/0611800v2", "Legacy fixture", "", "");
+	let ws = importPaper(initialWorkspace(), first);
+	ws.notes[first.id] = "Pinned evidence";
+	ws = importPaper(
+		ws,
+		manualArxiv("math/0611800v2", "Do not overwrite", "", ""),
+	);
+	ws = importPaper(
+		ws,
+		manualArxiv("math/0611800v1", "Earlier fixture", "", ""),
+	);
+	assert.equal(ws.imports.length, 2);
+	const restored = readBackup(workspaceSnapshot(ws));
+	assert.equal(restored.notes[first.id], "Pinned evidence");
+	assert.equal(
+		restored.imports.find((p) => p.id === first.id).title,
+		"Legacy fixture",
+	);
+	assert.match(citation(first), /https:\/\/arxiv\.org\/abs\/math\/0611800v2$/);
+});
+
+test("local identifier search returns exact version and DOI identities, not substrings", () => {
+	const first = manualArxiv("2609.28586v1", "First fixture", "", "");
+	const tenth = manualArxiv("2609.28586v10", "Tenth fixture", "", "");
+	const latest = manualArxiv("2609.28586", "Unpinned fixture", "", "");
+	const legacy = manualArxiv("math/0611800v2", "Legacy fixture", "", "");
+	const imported = fromCrossref(entry);
+	const catalog = [...papers, tenth, first, latest, legacy, imported];
+	for (const [query, id] of [
+		["2609.28586v1", first.id],
+		["https://arxiv.org/pdf/2609.28586v1.pdf", first.id],
+		[" arXiv:2609.28586v10 ", tenth.id],
+		["2609.28586", latest.id],
+		["https://arxiv.org/abs/math.CA/0611800v2", legacy.id],
+		["2403.16971", "aios"],
+		["https://arxiv.org/pdf/2403.16971.pdf", "aios"],
+		["https://doi.org/10.1234/Example.1", imported.id],
+		["DOI:10.18653/v1/2024.eacl-demo.16", "ragas"],
+	]) {
+		assert.deepEqual(
+			search(catalog, query).map((p) => p.id),
+			[id],
+			query,
+		);
+		assert.equal(search(catalog, query)[0].score, 100);
+	}
+	assert.deepEqual(search(catalog, "2609.28586v1", "Research"), []);
+	assert.deepEqual(
+		search(catalog, "2609.28586v1", "Manual arXiv", "Newest").map((p) => p.id),
+		[first.id],
+	);
+	assert.deepEqual(search([tenth], "2609.28586v1"), []);
+	assert.deepEqual(search([first, tenth], "2609.28586"), []);
+	assert.deepEqual(search(catalog, "10.1234/example"), []);
+});
+
+test("Crossref metadata caps never split a supplementary Unicode character", () => {
+	const boundary = (limit) => `${"x".repeat(limit - 1)}🧾tail`;
+	const paper = fromCrossref({
+		...entry,
+		title: [boundary(500)],
+		author: [{ name: boundary(100) }, { given: boundary(50), family: "Name" }],
+		"container-title": [boundary(180)],
+		abstract: boundary(8000),
+	});
+	assert.equal(paper.title, "x".repeat(499));
+	assert.equal(paper.authors, `${"x".repeat(99)}, ${"x".repeat(49)} Name`);
+	assert.equal(paper.venue, "x".repeat(179));
+	assert.equal(paper.abstract, "x".repeat(7999));
+	assert.equal(JSON.stringify(paper).includes("\\ud83e"), false);
+	const fits = fromCrossref({ ...entry, title: [`${"x".repeat(498)}🧾tail`] });
+	assert.equal(fits.title, `${"x".repeat(498)}🧾`);
+	assert.equal(fits.title.length, 500);
+	const restored = readBackup(
+		workspaceSnapshot(importPaper(initialWorkspace(), fits)),
+	);
+	assert.equal(restored.imports[0].title, fits.title);
+});
+
+test("Crossref rejects escaped lone surrogates in metadata rather than saving damaged text", async (t) => {
+	const malformed = [
+		{ title: ["سنڌي\ud800 title"] },
+		{ author: [{ name: "Name\udc00" }] },
+		{ author: [{ given: "A\ud800", family: "B" }] },
+		{ author: [{ family: "B\udc00" }] },
+		{ "container-title": ["Venue\ud800"] },
+		{ "container-title": [], publisher: "Publisher\udc00" },
+		{ abstract: "Abstract\ud800" },
+		{ title: [`${"x".repeat(501)}\udc00`] },
+	];
+	for (const patch of malformed)
+		assert.equal(
+			fromCrossref({ ...entry, ...patch }),
+			null,
+			Object.keys(patch).join(),
+		);
+	const valid = {
+		...entry,
+		title: ["سنڌي اردو 🧾"],
+		author: [{ name: "نام 𐐷" }],
+	};
+	assert.equal(fromCrossref(valid).title, valid.title[0]);
+	let direct = false;
+	t.mock.method(globalThis, "fetch", async () =>
+		Response.json({
+			message: direct
+				? { ...entry, ...malformed[0] }
+				: {
+						items: [
+							{ ...entry, ...malformed[0], DOI: "10.1234/damaged" },
+							valid,
+						],
+					},
+		}),
+	);
+	assert.deepEqual(await lookup("research tools"), [fromCrossref(valid)]);
+	direct = true;
+	await assert.rejects(lookup(entry.DOI), /Invalid paper metadata/);
+});
+
+test("backup rejects JSON-escaped lone surrogates without locking legacy workspace reads", () => {
+	const ws = importPaper(
+		importPaper(initialWorkspace(), fromCrossref(entry)),
+		manualArxiv("hep-th/9901001v2", "سنڌي اردو 🧾 �", "Author 🧾", "1999"),
+	);
+	ws.notes.rag = "سنڌي اردو 中文 🧾 �";
+	ws.collections[0].name = "Research 🧾 �";
+	assert.deepEqual(readBackupBytes(Buffer.from(workspaceSnapshot(ws))), ws);
+	for (const bad of ["\ud800", "\udfff"]) {
+		for (const patch of [
+			(value) => {
+				value.imports[1].title += bad;
+			},
+			(value) => {
+				value.imports[1].authors += bad;
+			},
+			(value) => {
+				value.imports[1].venue += bad;
+			},
+			(value) => {
+				value.imports[1].abstract += bad;
+			},
+			(value) => {
+				value.imports[0].title += bad;
+			},
+			(value) => {
+				value.imports[0].authors += bad;
+			},
+			(value) => {
+				value.notes.rag += bad;
+			},
+			(value) => {
+				value.collections[0].name += bad;
+			},
+		]) {
+			const damaged = structuredClone(ws);
+			patch(damaged);
+			const raw = workspaceSnapshot(damaged);
+			// The escaped JSON is valid UTF-8, but decoding reveals invalid text.
+			assert.deepEqual(readWorkspace(raw), damaged);
+			assert.throws(
+				() => readBackup(raw),
+				/Invalid Unicode in workspace backup/,
+			);
+			assert.throws(
+				() => readBackupBytes(Buffer.from(raw)),
+				/Invalid Unicode in workspace backup/,
+			);
+		}
+	}
+});
+
+test("backup rejects duplicate JSON object members before preview", () => {
+	const ws = importPaper(initialWorkspace(), fromCrossref(entry));
+	ws.notes.rag = 'Note with a quoted key "title": and braces {}[]';
+	const valid = workspaceSnapshot(ws);
+	// Repeated field names in separate objects and key-shaped text inside
+	// note strings are ordinary data, not duplicate members.
+	assert.deepEqual(readBackup(valid), ws);
+	for (const raw of [
+		valid.replace('"notes": {', '"notes": {}, "notes": {'),
+		valid.replace('"rag":', '"rag": "Discarded note", "\\u0072ag":'),
+		valid.replace('"title":', '"title": "Discarded title", "title":'),
+		valid.replace('"name":', '"name": "Discarded collection", "name":'),
+	]) {
+		assert.notEqual(raw, valid);
+		// JSON.parse picks the last value, while the first could contain
+		// an entirely different note or citation.
+		assert.deepEqual(readWorkspace(raw), ws);
+		assert.throws(() => readBackup(raw), /Duplicate JSON field/);
+		assert.throws(
+			() => readBackupBytes(Buffer.from(raw)),
+			/Duplicate JSON field/,
+		);
+	}
 });
