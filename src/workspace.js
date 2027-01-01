@@ -1,6 +1,7 @@
 /** @import {Paper,Workspace} from "./types" */
 import { arxivId, validManualArxiv } from "./arxiv.js";
 import { doiFrom } from "./crossref.js";
+import { hasDuplicateJsonFields } from "./json-fields.js";
 import { papers } from "./papers.js";
 
 export const storageKey = "openresearch.workspace.v1";
@@ -208,49 +209,6 @@ export function search(catalog, query, type = "All", order = "Relevance") {
 	);
 }
 
-/** Inspect object member names after JSON.parse has established valid syntax.
- * Only decode keys (including escaped equivalents), not string values.
- * @param {string} raw
- */
-function rejectDuplicateBackupKeys(raw) {
-	/** @type {(Set<string>|null)[]} */
-	const stack = [];
-	let stringStart = 0;
-	let stringEnd = 0;
-	for (let i = 0; i < raw.length; i++) {
-		switch (raw[i]) {
-			case '"':
-				stringStart = i;
-				for (i++; raw[i] !== '"'; i++) {
-					if (raw[i] === "\\") i++;
-				}
-				stringEnd = i + 1;
-				break;
-			case "{":
-				stack.push(new Set());
-				break;
-			case "[":
-				stack.push(null);
-				break;
-			case "}":
-			case "]":
-				stack.pop();
-				break;
-			case ":": {
-				const keys = stack.at(-1);
-				// Valid JSON guarantees this string is an object key.
-				const key = JSON.parse(raw.slice(stringStart, stringEnd));
-				if (keys?.has(key))
-					throw new Error(
-						"Duplicate JSON field in workspace backup. Keep the original file.",
-					);
-				keys?.add(key);
-				break;
-			}
-		}
-	}
-}
-
 /** Validate an explicitly selected local JSON backup before previewing it.
  * @param {string} raw @returns {Workspace}
  */
@@ -268,7 +226,10 @@ export function readBackup(raw) {
 	}
 	// JSON.parse silently overwrites repeated object members. Reject ambiguous
 	// backups before previewing or merging, without changing legacy reads.
-	rejectDuplicateBackupKeys(raw);
+	if (hasDuplicateJsonFields(raw))
+		throw new Error(
+			"Duplicate JSON field in workspace backup. Keep the original file.",
+		);
 	// Strict UTF-8 decoding alone cannot detect JSON-escaped lone surrogates.
 	// Check text that a merge would retain; do not lock legacy local snapshots
 	// or silently substitute replacement characters in imported metadata.
