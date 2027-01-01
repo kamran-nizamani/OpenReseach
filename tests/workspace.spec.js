@@ -1021,3 +1021,42 @@ test("ambiguous backup JSON cannot silently discard notes", async ({
 	expect(merged.notes.aios).toBe("Original research note");
 	expect(merged.notes.rag).toBe(backup.notes.rag);
 });
+
+test("ambiguous Crossref JSON never offers an import and valid retry preserves notes", async ({
+	page,
+}) => {
+	await button(page, first).click();
+	await notes(page).fill("Existing research note");
+	const stored = () =>
+		page.evaluate(() => localStorage.getItem("openresearch.workspace.v1"));
+	const before = await stored();
+	const doi = "10.1234/duplicate-json";
+	const valid = JSON.stringify({
+		message: { DOI: doi, title: ["Valid reference"] },
+	});
+	let body = valid.replace(
+		'"title":',
+		'"title":["Different reference"],"title":',
+	);
+	await page.route("https://api.crossref.org/**", (route) =>
+		route.fulfill({ contentType: "application/json", body }),
+	);
+	await button(page, "Import").click();
+	await page.getByLabel("Title, author or DOI").fill(doi);
+	await button(page, "Search Crossref").click();
+	await expect(page.getByRole("alert")).toContainText(
+		"Duplicate JSON field in Crossref response",
+	);
+	await expect(button(page, /^Valid reference/)).toHaveCount(0);
+	expect(await stored()).toBe(before);
+	body = valid;
+	await button(page, "Search Crossref").click();
+	await button(page, /^Valid reference/).click();
+	const saved = JSON.parse(await stored());
+	expect(saved.notes.aios).toBe("Existing research note");
+	expect(saved.imports[0].doi).toBe(doi);
+	expect(saved.imports[0].title).toBe("Valid reference");
+	await page.reload();
+	await nav(page, "Library").click();
+	await expect(button(page, /^Valid reference/)).toBeVisible();
+});
