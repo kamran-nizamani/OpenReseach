@@ -53,7 +53,7 @@ The app exposes no backend API. Only an explicit Import search sends the entered
 | `GET https://api.crossref.org/works/{doi}` | One matching DOI record |
 | `GET https://api.crossref.org/works?query.bibliographic=…&rows=8&select=…` | Up to eight bibliographic matches |
 
-Crossref import requires network access; manual arXiv references work offline. Responses are limited to 2 MiB and requests time out after 15 seconds. Closing the dialog cancels an in-flight request. Crossref can rate-limit requests, omit abstracts or lack a DOI. For a live smoke test, import `10.1038/nature14539` and verify that *Deep learning* opens with a DOI link and appears in Library after reload.
+Crossref import requires network access; manual arXiv references work offline. Responses are limited to 2 MiB and requests time out after 15 seconds. Duplicate JSON object members (including escaped equivalent keys) in Crossref responses are rejected before any candidate is offered, instead of silently selecting the final field value. This checks response integrity, not the accuracy of the provider's metadata. Closing the dialog cancels an in-flight request. Crossref can rate-limit requests, omit abstracts or lack a DOI. For a live smoke test, import `10.1038/nature14539` and verify that *Deep learning* opens with a DOI link and appears in Library after reload.
 
 ## Quality checks
 
