@@ -246,6 +246,38 @@ test("Crossref caps payloads and refuses a mismatched DOI or invalid JSON", asyn
 	mock.mock.mockImplementation(async () => new Response("not json"));
 	await assert.rejects(lookup("research"), /invalid response/i);
 });
+test("Crossref rejects duplicate JSON members before selecting metadata", async (t) => {
+	const raw = JSON.stringify({ message: entry });
+	const conflicts = [
+		raw.replace('"message":', '"message":{},"message":'),
+		raw.replace('"DOI":', '"DOI":"10.1234/other","\\u0044OI":'),
+		raw.replace('"title":', '"title":["Wrong title"],"title":'),
+		raw.replace('"family":', '"family":"Wrong author","family":'),
+	];
+	const mock = t.mock.method(
+		globalThis,
+		"fetch",
+		async () => new Response(raw),
+	);
+	for (const conflict of conflicts) {
+		assert.notEqual(conflict, raw);
+		mock.mock.mockImplementation(async () => new Response(conflict));
+		await assert.rejects(lookup(entry.DOI), /duplicate JSON field.*Crossref/i);
+	}
+	// Equal member names in different objects and JSON-like text are valid.
+	const quoted = { ...entry, title: ['Title with {"DOI":"not a key"}'] };
+	mock.mock.mockImplementation(
+		async () =>
+			new Response(
+				JSON.stringify({
+					message: { items: [quoted, { ...entry, DOI: "10.1234/other" }] },
+				}),
+			),
+	);
+	assert.equal((await lookup("research"))[0].title, quoted.title[0]);
+	assert.equal((await lookup("research")).length, 2);
+});
+
 test("cancelling an import cancels the provider request", async (t) => {
 	const controller = new AbortController();
 	t.mock.method(
